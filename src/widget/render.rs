@@ -4,7 +4,7 @@
 
 use super::{Content, Line, Spec};
 use crate::theme::Theme;
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont, VariableFont};
 use std::process::Command;
 use tiny_skia::{
     Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, Rect, SpreadMode, Stroke,
@@ -24,7 +24,9 @@ fn fc_match(pattern: &str) -> Option<(String, u32)> {
     let out = Command::new("fc-match").args(["-f", "%{file}\t%{index}", pattern]).output().ok()?;
     let s = String::from_utf8(out.stdout).ok()?;
     let (file, idx) = s.split_once('\t')?;
-    Some((file.to_owned(), idx.trim().parse().unwrap_or(0)))
+    // Variable fonts report (named instance << 16) | face index: only the face index loads
+    let idx: u32 = idx.trim().parse().unwrap_or(0);
+    Some((file.to_owned(), idx & 0xffff))
 }
 
 impl Fonts {
@@ -37,8 +39,10 @@ impl Fonts {
                     continue;
                 }
                 if let Ok(bytes) = std::fs::read(&file)
-                    && let Ok(f) = FontVec::try_from_vec_and_index(bytes, idx)
+                    && let Ok(mut f) = FontVec::try_from_vec_and_index(bytes, idx)
                 {
+                    // a variable font starts at its default instance, often the thinnest: use regular
+                    f.set_variation(b"wght", 400.0);
                     list.push(f);
                     seen.push((file, idx));
                 }
