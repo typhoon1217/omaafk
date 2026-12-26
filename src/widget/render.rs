@@ -150,6 +150,8 @@ struct Layout {
     lines_y: f32,
     head_w: f32,
     dot_w: f32,
+    /// Width of the right-aligned text after bars
+    tail_w: f32,
 }
 
 impl Renderer {
@@ -199,15 +201,35 @@ impl Renderer {
             .map(|h| f.measure(h, m.body) + m.gap * 1.2)
             .fold(0.0, f32::max);
         let lines_y = y;
+        let tail_w = c.lines.iter().filter(|l| l.bar.is_some()).map(|l| f.measure(&l.text, m.body)).fold(0.0, f32::max);
         for l in &c.lines {
-            inner = inner.max(dot_w + head_w + f.measure(&l.text, m.body));
+            let body = if l.bar.is_some() {
+                m.body * 8.0 + m.gap + tail_w
+            } else if !l.spans.is_empty() {
+                l.spans.iter().map(|(t, _)| f.measure(t, m.body)).sum()
+            } else {
+                f.measure(&l.text, m.body)
+            };
+            inner = inner.max(dot_w + head_w + body);
         }
         if !c.lines.is_empty() {
             y += c.lines.len() as f32 * m.row - (m.row - m.body * 1.4);
         }
 
         let w = if spec.width > 0 { spec.width as f32 } else { (inner + m.pad * 2.0).clamp(MIN_W, MAX_W) };
-        Layout { w: w.ceil(), h: (y + m.pad).ceil(), title_y, big_y, side_x, side_ys, rule_y, lines_y, head_w, dot_w }
+        Layout {
+            w: w.ceil(),
+            h: (y + m.pad).ceil(),
+            title_y,
+            big_y,
+            side_x,
+            side_ys,
+            rule_y,
+            lines_y,
+            head_w,
+            dot_w,
+            tail_w,
+        }
     }
 
     pub fn size(&self, c: &Content, th: &Theme, spec: &Spec) -> (u32, u32) {
@@ -220,7 +242,9 @@ impl Renderer {
         let l = self.layout(c, th, spec);
         let m = Metrics::of(th, spec);
         let avail = l.w - m.pad * 2.0 - l.dot_w - l.head_w;
-        c.lines.iter().any(|ln| ln.blink || self.fonts.measure(&ln.text, m.body) > avail)
+        c.lines.iter().any(|ln| {
+            ln.blink || (ln.bar.is_none() && ln.spans.is_empty() && self.fonts.measure(&ln.text, m.body) > avail)
+        })
     }
 
     pub fn paint(&self, c: &Content, th: &Theme, spec: &Spec, t: f32, scale: f32) -> Pixmap {
@@ -307,6 +331,45 @@ impl Renderer {
             f.draw(pm, head, x, y, m.body, [c[0], c[1], c[2], 255], (0.0, l.w), scale);
         }
         x += l.head_w;
+        if let Some((frac, tone)) = ln.bar {
+            // track and fill, then the value right-aligned
+            let bh = (m.body * 0.42).round().max(3.0);
+            let by = y - m.body * 0.36 - bh / 2.0;
+            let bx1 = x1 - l.tail_w - m.gap;
+            let tc = th.dim;
+            let fc = tone.rgb(th);
+            let mut p = Paint { anti_alias: true, ..Default::default() };
+            if let Some(r) = Rect::from_xywh(x, by, (bx1 - x).max(1.0), bh) {
+                p.set_color(Color::from_rgba8(tc[0], tc[1], tc[2], 70));
+                pm.fill_rect(r, &p, tr, None);
+            }
+            if let Some(r) = Rect::from_xywh(x, by, ((bx1 - x) * frac.clamp(0.0, 1.0)).max(1.0), bh) {
+                p.set_color(Color::from_rgba8(fc[0], fc[1], fc[2], 255));
+                pm.fill_rect(r, &p, tr, None);
+            }
+            let c = ln.tone.rgb(th);
+            let tx = x1 - f.measure(&ln.text, m.body);
+            shadow(pm, &ln.text, tx, (0.0, l.w));
+            f.draw(pm, &ln.text, tx, y, m.body, [c[0], c[1], c[2], 255], (0.0, l.w), scale);
+            return;
+        }
+        if !ln.spans.is_empty() {
+            for (text, tone) in &ln.spans {
+                if *tone == super::Tone::Highlight {
+                    let w = f.measure(text, m.body);
+                    let pad = m.body * 0.25;
+                    let mut p = Paint { anti_alias: true, ..Default::default() };
+                    p.set_color(Color::from_rgba8(th.accent[0], th.accent[1], th.accent[2], 255));
+                    let r = (m.body * 0.3).min(th.radius.max(2.0));
+                    let pill = rounded_rect(x - pad, y - m.body * 0.95, w + pad * 2.0, m.body * 1.25, r);
+                    pm.fill_path(&pill, &p, FillRule::Winding, tr, None);
+                }
+                let c = tone.rgb(th);
+                shadow(pm, text, x, (x, x1));
+                x += f.draw(pm, text, x, y, m.body, [c[0], c[1], c[2], 255], (x, x1), scale);
+            }
+            return;
+        }
         let c = ln.tone.rgb(th);
         let col = [c[0], c[1], c[2], if ln.head.is_some() { 220 } else { 255 }];
         let tw = f.measure(&ln.text, m.body);

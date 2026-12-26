@@ -11,7 +11,7 @@ mod gpu;
 use crate::args::Args;
 use crate::status::{self, Herdr, Summary};
 use crate::theme::{self, Theme};
-use crate::widget::{self, Content, Ctx, Widget, render::Renderer};
+use crate::widget::{self, Content, Ctx, Widget, layout, render::Renderer};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
@@ -63,17 +63,27 @@ struct Full {
 struct WidgetSurf {
     idx: usize,
     layer: LayerSurface,
+    /// The spec as laid out on this monitor (shape rules, fitted size and width)
+    spec: widget::Spec,
     size: (u32, u32),
+    pos: (i32, i32),
     configured: bool,
+    /// Not placed yet, or does not fit on this monitor: nothing attached
+    hidden: bool,
     scale: i32,
     /// What is on screen now (None = must redraw)
     last: Option<Content>,
 }
 
+/// Monitor size and the natural size of each card
+type LayoutKey = ((u32, u32), Vec<(u32, u32)>);
+
 struct PerOutput {
     output: wl_output::WlOutput,
     full: Option<Full>,
     widgets: Vec<WidgetSurf>,
+    /// What the current layout was computed from: monitor size and natural card sizes
+    layout_key: Option<LayoutKey>,
 }
 
 struct App {
@@ -101,24 +111,6 @@ struct App {
     started: Instant,
     pointer_origin: Option<(f64, f64)>,
     exit: bool,
-}
-
-/// "bottom-right" -> anchored edges. The widget's margin applies to those edges.
-fn anchor_of(pos: &str) -> Anchor {
-    let mut a = Anchor::empty();
-    if pos.contains("top") {
-        a |= Anchor::TOP;
-    }
-    if pos.contains("bottom") {
-        a |= Anchor::BOTTOM;
-    }
-    if pos.contains("left") {
-        a |= Anchor::LEFT;
-    }
-    if pos.contains("right") {
-        a |= Anchor::RIGHT;
-    }
-    a // "center" (or anything else) = no edge: centred on the monitor
 }
 
 pub fn run(args: &Args, mode: Mode) -> io::Result<()> {
@@ -205,7 +197,7 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
 
         let groups = app.herdr.as_ref().map(Herdr::groups);
         if app.mode == Mode::Gpu {
-            app.draw_scenes(groups.as_ref().map(Summary::of).unwrap_or_default());
+            app.draw_scenes(groups.as_ref());
         }
         // Omarchy 테마가 바뀌면 위젯을 새 테마로 다시 그린다
         if theme_checked.elapsed() >= Duration::from_secs(2) {
@@ -214,7 +206,10 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
             if st != theme_stamp {
                 theme_stamp = st;
                 app.theme = theme::load();
-                app.screens.iter_mut().flat_map(|s| &mut s.widgets).for_each(|w| w.last = None);
+                for scr in &mut app.screens {
+                    scr.layout_key = None;
+                    scr.widgets.iter_mut().for_each(|w| w.last = None);
+                }
             }
         }
         app.draw_widgets(groups.as_ref());
@@ -270,20 +265,43 @@ impl App {
                 Some("omaafk-widget"),
                 Some(&output),
             );
+            // 자리는 모니터 크기를 안 뒤 layout 이 정한다 (왼쪽 위 기준 절대 위치)
             let (w_, h_) = self.renderer.size(&w.content(&cx), &self.theme, &w.spec);
-            let [mx, my] = w.spec.margin;
-            layer.set_anchor(anchor_of(&w.spec.anchor));
-            layer.set_margin(my, mx, my, mx);
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            layer.set_exclusive_zone(-1);
             layer.set_keyboard_interactivity(KeyboardInteractivity::None);
             layer.set_size(w_, h_);
             layer.commit();
-            widgets.push(WidgetSurf { idx, layer, size: (w_, h_), configured: false, scale, last: None });
+            widgets.push(WidgetSurf {
+                idx,
+                layer,
+                spec: w.spec.clone(),
+                size: (w_, h_),
+                pos: (0, 0),
+                configured: false,
+                hidden: true,
+                scale,
+                last: None,
+            });
         }
-        self.screens.push(PerOutput { output, full: Some(full), widgets });
+        self.screens.push(PerOutput { output, full: Some(full), widgets, layout_key: None });
     }
 
-    fn draw_scenes(&mut self, s: Summary) {
+    fn draw_scenes(&mut self, groups: Option<&status::Groups>) {
         let Some(gpu) = self.gpu.as_mut() else { return };
+        let s = groups.map(Summary::of).unwrap_or_default();
+        let mut agents = [0.0f32; 16];
+        let each = groups.map(status::each_agent).unwrap_or_default();
+        for (slot, st) in agents.iter_mut().zip(&each) {
+            *slot = match st {
+                status::State::Working => 2.0,
+                status::State::Done => 3.0,
+                status::State::Blocked => 4.0,
+                _ => 1.0,
+            };
+        }
+        let n = each.len().min(16) as f32;
+        let scale = gpu.scale;
         let t = self.started.elapsed().as_secs_f32();
         for scr in &mut self.screens {
             let Some(full) = scr.full.as_mut().filter(|f| f.configured) else { continue };
@@ -293,6 +311,10 @@ impl App {
                 intensity: if s.total() == 0 { 0.5 } else { (0.35 + 0.13 * s.working as f32).min(1.0) },
                 aspect: full.size.0 as f32 / full.size.1.max(1) as f32,
                 alert: if s.blocked > 0 { 1.0 } else { 0.0 },
+                n,
+                res_y: (full.size.1 / scale).max(1) as f32,
+                _pad: [0.0; 2],
+                agents,
             };
             gpu.render(target, u);
         }
@@ -305,39 +327,97 @@ impl App {
         let t = self.started.elapsed().as_secs_f32();
         let cx = Ctx { groups, afk: self.started.elapsed() };
         let contents: Vec<Content> = self.widgets.iter().map(|w| w.content(&cx)).collect();
-        let (renderer, theme, pool) = (&self.renderer, &self.theme, &mut self.pool);
-        for ws in self.screens.iter_mut().flat_map(|s| &mut s.widgets) {
-            if !ws.configured {
-                continue;
+        let (renderer, theme, pool, widgets) = (&self.renderer, &self.theme, &mut self.pool, &self.widgets);
+        for scr in &mut self.screens {
+            // 모니터 크기는 전체화면 표면의 크기로 안다 (회전·배율 반영된 논리 크기)
+            let Some(full) = scr.full.as_ref().filter(|f| f.configured) else { continue };
+            let (sw, sh) = full.size;
+            let portrait = sh > sw;
+            let natural: Vec<(u32, u32)> = scr
+                .widgets
+                .iter()
+                .map(|ws| {
+                    let c = &contents[ws.idx];
+                    if c.is_empty() { (0, 0) } else { renderer.size(c, theme, &widgets[ws.idx].spec) }
+                })
+                .collect();
+            let key = ((sw, sh), natural);
+            if scr.layout_key.as_ref() != Some(&key) {
+                let specs: Vec<Option<widget::Spec>> = scr
+                    .widgets
+                    .iter()
+                    .map(|ws| {
+                        // 보여 줄 게 없는 위젯(재생 중인 곡이 없는 media 등)은 자리를 차지하지 않는다
+                        if contents[ws.idx].is_empty() {
+                            return None;
+                        }
+                        layout::for_shape(&widgets[ws.idx].spec, portrait)
+                    })
+                    .collect();
+                let idxs: Vec<usize> = scr.widgets.iter().map(|ws| ws.idx).collect();
+                let plans =
+                    layout::plan(sw as i32, sh as i32, &specs, |i, s| renderer.size(&contents[idxs[i]], theme, s));
+                if std::env::var_os("OMAAFK_DEBUG_LAYOUT").is_some() {
+                    eprintln!("omaafk: layout {sw}x{sh}");
+                    for (ws, p) in scr.widgets.iter().zip(&plans) {
+                        let spec = &widgets[ws.idx].spec;
+                        eprintln!("  {:<16} {:?}", spec.name, p.as_ref().map(|(s, r)| (s.size, *r)));
+                    }
+                }
+                for (ws, plan) in scr.widgets.iter_mut().zip(plans) {
+                    match plan {
+                        None => {
+                            if !ws.hidden {
+                                ws.layer.wl_surface().attach(None, 0, 0);
+                                ws.layer.commit();
+                                ws.hidden = true;
+                            }
+                        }
+                        Some((spec, r)) => {
+                            let size = (r.w as u32, r.h as u32);
+                            let moved = ws.pos != (r.x, r.y);
+                            let resized = ws.size != size;
+                            ws.spec = spec;
+                            ws.pos = (r.x, r.y);
+                            ws.size = size;
+                            if resized || moved || ws.hidden {
+                                ws.layer.set_margin(r.y, 0, 0, r.x);
+                                ws.layer.set_size(size.0, size.1);
+                                ws.layer.commit();
+                            }
+                            if resized || ws.hidden {
+                                ws.configured = false; // 새 크기로 configure 를 받은 뒤 그린다
+                            }
+                            ws.hidden = false;
+                            ws.last = None;
+                        }
+                    }
+                }
+                scr.layout_key = Some(key);
             }
-            let spec = &self.widgets[ws.idx].spec;
-            let content = &contents[ws.idx];
-            let want = renderer.size(content, theme, spec);
-            if want != ws.size {
-                ws.size = want;
-                ws.layer.set_size(want.0, want.1);
-                ws.layer.commit();
-                ws.configured = false; // 새 크기로 configure 를 받은 뒤 그린다
-                ws.last = None;
-                continue;
-            }
-            // 바뀐 게 없고 움직이는 것도 없으면 그대로 둔다
-            if ws.last.as_ref() == Some(content) && !renderer.animating(content, theme, spec) {
-                continue;
-            }
-            let pm = renderer.paint(content, theme, spec, t, ws.scale as f32);
-            let (w, h) = (pm.width() as i32, pm.height() as i32);
-            let Ok((buffer, canvas)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { continue };
-            // tiny-skia: premultiplied RGBA -> Wayland ARGB8888 (little-endian BGRA)
-            for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(pm.data().as_chunks::<4>().0) {
-                *dst = [src[2], src[1], src[0], src[3]];
-            }
-            let surf = ws.layer.wl_surface();
-            surf.set_buffer_scale(ws.scale);
-            surf.damage_buffer(0, 0, w, h);
-            if buffer.attach_to(surf).is_ok() {
-                ws.layer.commit();
-                ws.last = Some(content.clone());
+            for ws in &mut scr.widgets {
+                if ws.hidden || !ws.configured {
+                    continue;
+                }
+                let content = &contents[ws.idx];
+                // 바뀐 게 없고 움직이는 것도 없으면 그대로 둔다
+                if ws.last.as_ref() == Some(content) && !renderer.animating(content, theme, &ws.spec) {
+                    continue;
+                }
+                let pm = renderer.paint(content, theme, &ws.spec, t, ws.scale as f32);
+                let (w, h) = (pm.width() as i32, pm.height() as i32);
+                let Ok((buffer, canvas)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { continue };
+                // tiny-skia: premultiplied RGBA -> Wayland ARGB8888 (little-endian BGRA)
+                for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(pm.data().as_chunks::<4>().0) {
+                    *dst = [src[2], src[1], src[0], src[3]];
+                }
+                let surf = ws.layer.wl_surface();
+                surf.set_buffer_scale(ws.scale);
+                surf.damage_buffer(0, 0, w, h);
+                if buffer.attach_to(surf).is_ok() {
+                    ws.layer.commit();
+                    ws.last = Some(content.clone());
+                }
             }
         }
     }

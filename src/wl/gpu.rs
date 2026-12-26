@@ -9,6 +9,13 @@ pub struct Uniforms {
     pub intensity: f32,
     pub aspect: f32,
     pub alert: f32,
+    /// How many agents are in `agents`
+    pub n: f32,
+    /// Height of the low-resolution scene texture in pixels (for anti-aliasing)
+    pub res_y: f32,
+    pub _pad: [f32; 2],
+    /// Per-agent state: 1 idle, 2 working, 3 done, 4 blocked (up to 16)
+    pub agents: [f32; 16],
 }
 
 pub struct Gpu {
@@ -42,11 +49,15 @@ impl Gpu {
     pub fn new(scene: &str, scale: u32) -> Self {
         let instance =
             wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
-        let scene_entry = match scene {
-            "aurora" => "fs_aurora",
-            _ => "fs_fire",
+        // Scenes with fine detail (fish, leaves) cap the render divisor so they stay sharp
+        let (scene_entry, max_scale) = match scene {
+            "aurora" => ("fs_aurora", 8),
+            "aquarium" => ("fs_aquarium", 2),
+            "valley" | "stream" => ("fs_valley", 2),
+            _ => ("fs_fire", 8),
         };
-        Gpu { instance, adapter: None, device: None, queue: None, res: None, scene_entry, scale: scale.max(1) }
+        let scale = scale.clamp(1, max_scale);
+        Gpu { instance, adapter: None, device: None, queue: None, res: None, scene_entry, scale }
     }
 
     /// Wayland 표면으로 그릴 대상을 만든다.

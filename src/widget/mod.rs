@@ -10,7 +10,9 @@
 //!
 //! Every widget is drawn in the current Omarchy theme (see `theme.rs`).
 
+pub mod layout;
 pub mod render;
+pub mod sources;
 
 use crate::status::{Groups, State};
 use serde::Deserialize;
@@ -36,6 +38,11 @@ pub struct Spec {
     pub margin: [i32; 2],
     /// "*" = every monitor, or a monitor name such as "DP-2"
     pub output: String,
+    /// "any" | "landscape" | "portrait": which monitor shapes show it
+    pub show_on: String,
+    /// On portrait monitors, use this anchor / margin instead (empty = same as landscape)
+    pub portrait_anchor: String,
+    pub portrait_margin: Option<[i32; 2]>,
     /// Card width in logical pixels, 0 = fit the content
     pub width: u32,
     /// Type size multiplier on top of the theme's base size
@@ -55,6 +62,17 @@ pub struct Spec {
     pub interval: f32,
     // text
     pub text: String,
+    // system: any of "cpu", "mem", "temp", "battery", "disk" (empty = all available)
+    pub items: Vec<String>,
+    // worldclock (empty = the cities of Omarchy's world clock)
+    pub cities: Vec<sources::City>,
+    // calendar: "monday" | "sunday"
+    pub week_start: String,
+    // media: only players whose bus name contains this; also show a paused track
+    pub player: String,
+    pub show_paused: bool,
+    // countdown: "HH:MM" or "YYYY-MM-DD HH:MM"
+    pub target: String,
 }
 
 impl Default for Spec {
@@ -66,6 +84,9 @@ impl Default for Spec {
             anchor: "bottom-right".into(),
             margin: [48, 48],
             output: "*".into(),
+            show_on: "any".into(),
+            portrait_anchor: String::new(),
+            portrait_margin: None,
             width: 0,
             size: 1.0,
             style: "card".into(),
@@ -78,6 +99,12 @@ impl Default for Spec {
             command: String::new(),
             interval: 5.0,
             text: String::new(),
+            items: Vec::new(),
+            cities: Vec::new(),
+            week_start: "monday".into(),
+            player: String::new(),
+            show_paused: false,
+            target: String::new(),
         }
     }
 }
@@ -115,6 +142,61 @@ margin = [48, 48]
 width = 480                # fixed width: long rows scroll instead of growing the card
 size = 1.15
 title = "agents"
+"#,
+    ),
+    (
+        "system.toml",
+        r#"# CPU, memory, temperature, battery and disk as bars, from /proc and /sys.
+type = "system"
+enabled = false
+anchor = "top-right"
+margin = [48, 48]
+title = "system"
+items = ["cpu", "mem", "temp", "battery", "disk"]   # any subset, in this order
+interval = 2
+"#,
+    ),
+    (
+        "worldclock.toml",
+        r#"# World clock. Without `cities` it uses the cities of Omarchy's own world clock.
+type = "worldclock"
+enabled = false
+anchor = "top-left"
+margin = [48, 48]
+title = "elsewhere"
+# cities = [{ name = "Seoul", zone = "Asia/Seoul" }, { name = "London", zone = "Europe/London" }]
+"#,
+    ),
+    (
+        "calendar.toml",
+        r#"# This month, today highlighted in the theme's accent.
+type = "calendar"
+enabled = false
+anchor = "top-left"
+margin = [48, 48]
+week_start = "monday"      # monday | sunday
+"#,
+    ),
+    (
+        "media.toml",
+        r#"# What is playing (any MPRIS player: Spotify, browsers, mpv...). Hidden when nothing plays.
+type = "media"
+enabled = false
+anchor = "bottom"
+margin = [0, 48]
+# player = "spotify"       # only players whose bus name contains this
+# show_paused = true
+"#,
+    ),
+    (
+        "countdown.toml",
+        r#"# Time left until something: "HH:MM" (the next one) or "YYYY-MM-DD HH:MM".
+type = "countdown"
+enabled = false
+anchor = "top"
+margin = [0, 48]
+title = "standup"
+target = "10:00"
 "#,
     ),
     (
@@ -213,6 +295,8 @@ pub enum Tone {
     Green,
     Blue,
     Rgb([u8; 3]),
+    /// Foreground text on an accent pill (today in the calendar)
+    Highlight,
 }
 
 impl Tone {
@@ -238,6 +322,7 @@ impl Tone {
             Tone::Green => t.green,
             Tone::Blue => t.blue,
             Tone::Rgb(c) => c,
+            Tone::Highlight => t.background,
         }
     }
 
@@ -258,11 +343,15 @@ pub struct Line {
     pub dot: Option<Tone>,
     pub blink: bool,
     pub head: Option<String>,
+    /// A bar (0..1, color) between the head and the text, which then sits at the right
+    pub bar: Option<(f32, Tone)>,
+    /// Colored pieces drawn one after another instead of `text` (when not empty)
+    pub spans: Vec<(String, Tone)>,
 }
 
 impl Line {
     pub fn plain(text: impl Into<String>, tone: Tone) -> Line {
-        Line { text: text.into(), tone, dot: None, blink: false, head: None }
+        Line { text: text.into(), tone, dot: None, blink: false, head: None, bar: None, spans: Vec::new() }
     }
 }
 
@@ -275,6 +364,13 @@ pub struct Content {
     pub lines: Vec<Line>,
 }
 
+impl Content {
+    /// Nothing to show: the widget is hidden (a media widget when nothing plays)
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none() && self.big.is_none() && self.lines.is_empty()
+    }
+}
+
 pub struct Ctx<'a> {
     pub groups: Option<&'a Groups>,
     pub afk: Duration,
@@ -285,6 +381,11 @@ enum Source {
     Agents,
     Text,
     Command(Arc<Mutex<Option<Content>>>),
+    /// Read in the background every `interval` (system, media)
+    Polled(Arc<Mutex<Content>>),
+    World(Vec<sources::City>),
+    Calendar,
+    Countdown,
 }
 
 pub struct Widget {
@@ -303,6 +404,20 @@ impl Widget {
                 Source::Command(shared)
             }
             "text" => Source::Text,
+            "system" => {
+                let mut sys = sources::System::default();
+                let s = spec.clone();
+                Source::Polled(spawn_poll(spec.interval.max(1.0), move || sys.read(&s)))
+            }
+            "media" | "nowplaying" => {
+                let s = spec.clone();
+                Source::Polled(spawn_poll(spec.interval.clamp(1.0, 5.0), move || sources::media(&s)))
+            }
+            "worldclock" => {
+                Source::World(if spec.cities.is_empty() { sources::omarchy_cities() } else { spec.cities.clone() })
+            }
+            "calendar" => Source::Calendar,
+            "countdown" => Source::Countdown,
             other => {
                 eprintln!("omaafk: widget {}: unknown type '{other}', showing it as text", spec.name);
                 Source::Text
@@ -335,11 +450,14 @@ impl Widget {
                     Some(g) => g
                         .iter()
                         .map(|(st, labels)| Line {
-                            text: labels.join("  ·  "),
-                            tone: Tone::Fg,
                             dot: Some(Tone::of_state(*st)),
                             blink: *st == State::Blocked,
-                            head: Some(format!("{} {}", st.name(), labels.len())),
+                            head: Some(format!(
+                                "{} {}",
+                                st.name(),
+                                labels.iter().map(|l| crate::status::label_count(l)).sum::<usize>()
+                            )),
+                            ..Line::plain(labels.join("  ·  "), Tone::Fg)
                         })
                         .collect(),
                 };
@@ -350,6 +468,16 @@ impl Widget {
                 lines: self.spec.text.lines().map(|l| Line::plain(l, Tone::Fg)).collect(),
                 ..Default::default()
             },
+            Source::Polled(shared) => {
+                let mut c = shared.lock().unwrap().clone();
+                if c.title.is_none() && !c.is_empty() {
+                    c.title = title;
+                }
+                c
+            }
+            Source::World(cities) => Content { title, ..sources::worldclock(&self.spec, cities) },
+            Source::Calendar => sources::calendar(&self.spec),
+            Source::Countdown => sources::countdown(&self.spec),
             Source::Command(shared) => {
                 let mut c = shared.lock().unwrap().clone().unwrap_or_default();
                 if c.title.is_none() {
@@ -359,6 +487,21 @@ impl Widget {
             }
         }
     }
+}
+
+/// Runs `read` now and every `every` seconds on its own thread, keeping the last result
+fn spawn_poll(every: f32, mut read: impl FnMut() -> Content + Send + 'static) -> Arc<Mutex<Content>> {
+    let shared = Arc::new(Mutex::new(Content::default()));
+    let out = shared.clone();
+    let every = Duration::from_secs_f32(every);
+    std::thread::spawn(move || {
+        loop {
+            let c = read();
+            *out.lock().unwrap() = c;
+            std::thread::sleep(every);
+        }
+    });
+    shared
 }
 
 /// Runs the command now and every `interval` seconds, keeping its last output.
@@ -396,25 +539,30 @@ pub fn parse_output(out: &str) -> Content {
         && let Ok(v) = serde_json::from_str::<Value>(trimmed)
     {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-        let lines = v
-            .get("lines")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .take(MAX_LINES)
-                    .map(|l| match l.as_str() {
-                        Some(text) => Line::plain(text, Tone::Fg),
-                        None => Line {
-                            text: s(l, "text").unwrap_or_default(),
-                            tone: s(l, "tone").map(|t| Tone::parse(&t)).unwrap_or(Tone::Fg),
-                            dot: s(l, "dot").map(|t| Tone::parse(&t)),
-                            blink: l.get("blink").and_then(Value::as_bool).unwrap_or(false),
-                            head: s(l, "head"),
-                        },
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let lines =
+            v.get("lines")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .take(MAX_LINES)
+                        .map(|l| match l.as_str() {
+                            Some(text) => Line::plain(text, Tone::Fg),
+                            None => Line {
+                                dot: s(l, "dot").map(|t| Tone::parse(&t)),
+                                blink: l.get("blink").and_then(Value::as_bool).unwrap_or(false),
+                                head: s(l, "head"),
+                                bar: l.get("bar").and_then(Value::as_f64).map(|b| {
+                                    (b as f32, s(l, "bar_tone").map(|t| Tone::parse(&t)).unwrap_or(Tone::Accent))
+                                }),
+                                ..Line::plain(
+                                    s(l, "text").unwrap_or_default(),
+                                    s(l, "tone").map(|t| Tone::parse(&t)).unwrap_or(Tone::Fg),
+                                )
+                            },
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
         return Content { title: s(&v, "title"), big: s(&v, "big"), side: Vec::new(), lines };
     }
     Content {

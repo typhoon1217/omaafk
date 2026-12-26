@@ -18,6 +18,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 libc = "0.2"
+# 세계 시계, 달력, 카운트다운 (시스템 tz 데이터베이스)
+jiff = "0.2"
 # Wayland layer-shell + GPU 장면
 smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop", "xkbcommon"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }

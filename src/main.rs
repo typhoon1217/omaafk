@@ -36,7 +36,7 @@ USAGE
   omaafk widgets [init]           list widgets / write the default widget files
 
 OPTIONS
-  --scene NAME      ascii: fire, aquarium, pet   gpu: fire, aurora
+  --scene NAME      ascii: fire, aquarium, pet   gpu: fire, aurora, aquarium, valley
   --screensaver     exit on any key or mouse movement
   --no-status       hide herdr agent status
   --no-widgets      gpu/video: no widgets

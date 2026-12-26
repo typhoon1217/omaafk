@@ -4,7 +4,7 @@
 
 **Ambient AFK scenes for [Omarchy](https://omarchy.org), with your coding agents glowing on top.**
 
-A fireplace, an aurora, an aquarium, a sleepy dog, or a Blender-rendered loop, with live [herdr](https://github.com/herdrdev/herdr) agent status in widgets that wear your Omarchy theme.
+A fireplace, an aquarium, a mountain stream, an aurora, a sleepy dog, or a Blender-rendered loop, with live [herdr](https://github.com/herdrdev/herdr) agent status in widgets that wear your Omarchy theme.
 It replaces Omarchy's screensaver and **never locks**, so your SSH sessions and agents keep running.
 
 <img src="docs/media/hero.webp" alt="omaafk GPU fireplace with clock and agent widgets" width="100%">
@@ -21,11 +21,15 @@ It replaces Omarchy's screensaver and **never locks**, so your SSH sessions and 
 
 <table>
 <tr>
+<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one fish per agent; working fish dart, a blocked one pulses red near the surface</td>
+<td width="50%"><img src="docs/media/valley.webp" alt="GPU mountain stream"><br><b>gpu · valley</b>: one leaf per agent drifting down a stream; a blocked one is caught on a rock</td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/media/video.webp" alt="Blender fireplace video"><br><b>video</b>: a Blender-rendered fireplace loop (or any video of your own)</td>
 <td width="50%"><img src="docs/media/aurora.webp" alt="GPU aurora"><br><b>gpu · aurora</b>: real-time shader, about 8% iGPU</td>
 </tr>
 <tr>
-<td><img src="docs/media/aquarium.webp" alt="ASCII aquarium"><br><b>ascii · aquarium</b>: one fish per agent</td>
+<td><img src="docs/media/aquarium.webp" alt="ASCII aquarium"><br><b>ascii · aquarium</b>: the terminal version</td>
 <td><img src="docs/media/pet.webp" alt="ASCII dog"><br><b>ascii · pet</b>: the dog barks when an agent is blocked</td>
 </tr>
 <tr>
@@ -41,7 +45,9 @@ If [herdr](https://github.com/herdrdev/herdr) is installed, omaafk reads `herdr-
 | | nothing running | agents working | an agent is blocked |
 |---|---|---|---|
 | fire | calm | burns higher | coals pulse |
-| aquarium | six lazy fish | fish dart around | its fish rises and blinks red |
+| aquarium (gpu) | five fish browse | goldfish dart around | its fish hovers at the surface, pulsing red |
+| valley (gpu) | a few leaves drift | leaves race down a faster stream | its leaf is caught on a rock, rippling red |
+| aquarium (ascii) | six lazy fish | fish dart around | its fish rises and blinks red |
 | pet | sleeps (`z Z z`) | chases a ball | barks `WOOF!` |
 | aurora | slow drift | faster curtains | red tint |
 
@@ -51,14 +57,34 @@ Without herdr you get the scenes and a clock.
 
 Widgets are drop-in files: one `~/.config/omaafk/widgets/*.toml` per widget. Add a file to add a widget, delete it (or set `enabled = false`) to remove it. `omaafk widgets init` writes the defaults and `omaafk widgets` lists what is loaded.
 
+| type | shows |
+|---|---|
+| `clock` | big time, date, how long you have been away |
+| `agents` | herdr agents, one row per state |
+| `system` | CPU, memory, temperature, battery and disk as bars |
+| `worldclock` | other time zones (defaults to the cities of Omarchy's own world clock) |
+| `calendar` | this month, today highlighted |
+| `media` | what is playing in any MPRIS player; hidden when nothing plays |
+| `countdown` | time left until `"18:00"` or `"2027-01-01 00:00"` |
+| `text` | fixed text |
+| `command` | the output of any program (see below) |
+
 ```toml
 # ~/.config/omaafk/widgets/clock.toml
-type = "clock"            # clock | agents | text | command
+type = "clock"
 anchor = "bottom-left"    # top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right
 margin = [48, 48]         # [x, y] from the anchored edges
 size = 1.25               # type size on top of the theme's base size
 style = "card"            # card | bare (text with a shadow, no card)
 output = "*"              # or one monitor, e.g. "DP-2"
+```
+
+**Any monitor shape.** omaafk places the widgets itself, per monitor, from the monitor's real size (rotation and scaling included). Widgets that share an anchor stack instead of overlapping. A widget that would run into another slides out of the way. A card wider than the monitor gets narrower, and its long rows scroll. If they still do not fit, all widgets on that monitor shrink, down to 60%. Whatever still does not fit is hidden on that monitor only. So a row of cards across the top of a wide monitor turns into a stack on a portrait one. For full control per shape:
+
+```toml
+show_on = "landscape"          # any | landscape | portrait
+portrait_anchor = "top"        # where it goes on portrait monitors
+portrait_margin = [0, 64]
 ```
 
 **Your own widget, in any language.** A `command` widget runs a program every `interval` seconds and shows what it prints, either plain lines or JSON:
@@ -75,7 +101,8 @@ interval = 30
 ```json
 {"title": "builds", "lines": [
   {"text": "api passed", "dot": "green"},
-  {"text": "web failing", "dot": "red", "tone": "red", "head": "main"}
+  {"text": "web failing", "dot": "red", "tone": "red", "head": "main"},
+  {"text": "62%", "head": "coverage", "bar": 0.62, "bar_tone": "green"}
 ]}
 ```
 
@@ -115,7 +142,7 @@ omaafk video --file ~/Videos/rain.mp4
 
 | option | |
 |---|---|
-| `--scene NAME` | gpu: `fire`, `aurora` · ascii: `fire`, `aquarium`, `pet` |
+| `--scene NAME` | gpu: `fire`, `aurora`, `aquarium`, `valley` · ascii: `fire`, `aquarium`, `pet` |
 | `--demo` | fake herdr status, for screenshots |
 | `--no-status`, `--no-widgets` | hide the agent status or every widget |
 | `--fps N`, `--scale N` | GPU frame rate and render divisor (default 30 fps at 1/4 resolution) |
@@ -127,7 +154,7 @@ omaafk video --file ~/Videos/rain.mp4
 
 ```toml
 mode = "gpu"                     # gpu | video | ascii
-gpu_scene = "fire"               # fire | aurora
+gpu_scene = "fire"               # fire | aurora | aquarium | valley
 ascii_scene = "fire"             # fire | aquarium | pet
 video_file = ""                  # empty = the video from `omaafk fetch`
 status = true                    # herdr status
@@ -143,7 +170,8 @@ Measured on a Ryzen 7 5800H laptop (Vega iGPU driving a 1080p panel):
 | | GPU busy | CPU | notes |
 |---|---|---|---|
 | Omarchy desktop with animated wallpaper | 25% | | the baseline omaafk replaces |
-| `gpu` scene | 8% | 3% of one core | shader at 1/4 resolution, linear upscale |
+| `gpu` fire / aurora | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
+| `gpu` aquarium / valley | 17–20% | 8% of one core | 1/2 resolution, so fish and leaves stay sharp |
 | `video` (1080p HEVC) | 11% | 5% (mpv) | hardware decode on the GPU that drives the display |
 | `ascii` | | 2% | only changed cells are redrawn |
 

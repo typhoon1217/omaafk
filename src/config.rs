@@ -9,7 +9,7 @@ pub const DEFAULT_TOML: &str = r#"# omaafk config. Changes apply from the next s
 mode = "gpu"
 
 # Scenes
-gpu_scene = "fire"      # fire, aurora
+gpu_scene = "fire"      # fire, aurora, aquarium, valley
 ascii_scene = "fire"    # fire, aquarium, pet
 
 # Looping video for mode = "video" (H.264/HEVC, ideally a seamless loop).

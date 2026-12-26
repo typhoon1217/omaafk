@@ -55,6 +55,19 @@ impl State {
 
 pub type Groups = Vec<(State, Vec<String>)>;
 
+/// How many agents a label stands for ("claude·api ×3" -> 3)
+pub fn label_count(label: &str) -> usize {
+    label.rsplit_once(" ×").and_then(|(_, n)| n.parse().ok()).unwrap_or(1)
+}
+
+/// One state per agent, most urgent first (for scenes that draw each agent)
+pub fn each_agent(groups: &Groups) -> Vec<State> {
+    groups
+        .iter()
+        .flat_map(|(st, labels)| labels.iter().flat_map(move |l| std::iter::repeat_n(*st, label_count(l))))
+        .collect()
+}
+
 /// 장면이 반응할 때 쓰는 요약 (개수만)
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Summary {
@@ -68,11 +81,12 @@ impl Summary {
     pub fn of(groups: &Groups) -> Self {
         let mut s = Summary::default();
         for (st, v) in groups {
+            let n: usize = v.iter().map(|l| label_count(l)).sum();
             match st {
-                State::Blocked => s.blocked += v.len(),
-                State::Working => s.working += v.len(),
-                State::Done => s.done += v.len(),
-                State::Idle | State::Unknown => s.idle += v.len(),
+                State::Blocked => s.blocked += n,
+                State::Working => s.working += n,
+                State::Done => s.done += n,
+                State::Idle | State::Unknown => s.idle += n,
             }
         }
         s
