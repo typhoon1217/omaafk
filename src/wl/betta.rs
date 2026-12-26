@@ -117,7 +117,10 @@ pub struct Betta {
     tail: f32,
     reach: f32,
     drift: f32,
+    /// How far the fins are closed: 0 spread .. 1 trailing
     fold: Spring,
+    /// Seconds to the next time it shows its fins, then (below 0) how long it has been at it
+    show_in: f32,
     swing: Spring,
     flare: f32,
     /// breast fins, left and right: stroke phase; and their common set
@@ -156,7 +159,8 @@ impl Betta {
             tail: 0.0,
             reach: 0.0,
             drift: 0.0,
-            fold: Spring { x: 0.1, v: 0.0 },
+            fold: Spring { x: 0.7, v: 0.0 },
+            show_in: 7.0,
             swing: Spring::default(),
             flare: 0.0,
             stroke: [0.0, 1.3],
@@ -393,8 +397,15 @@ impl Betta {
         self.reach += (9.0 + 84.0 * effort + 20.0 * turning - self.reach) * ease(5.0);
         self.drift = (self.drift + TAU * dt * (0.30 + 0.5 * self.speed + 0.10 * turning)) % (TAU * 1000.0);
         self.flare += (if flaring { 1.0 } else { 0.0 } - self.flare) * ease(2.5);
-        let fold = 0.07 + (self.speed * 1.0).min(0.30) - 0.13 * self.flare;
-        self.fold.step(fold, 5.0, 0.42, dt);
+        // the fins trail closed as it swims, loosen when it hangs still or turns, and open wide
+        // only to flare, or now and then just to stretch
+        self.show_in -= dt;
+        if self.show_in < 0.0 && (self.going || self.show_in < -2.2) {
+            self.show_in = if self.show_in < -0.6 { self.between(9.0, 22.0) } else { 0.01 };
+        }
+        let loose = if self.show_in < 0.0 { 0.12 } else { 0.72 };
+        let fold = (loose + (self.speed * 1.2).min(0.26) - 0.18 * turning) * (1.0 - self.flare);
+        self.fold.step(fold, 3.6, 0.6, dt);
         self.swing.step((-yaw.v * 0.24).clamp(-1.0, 1.0), 6.0, 0.40, dt);
 
         // the breast fins whir when it hovers, press to its sides when it dashes

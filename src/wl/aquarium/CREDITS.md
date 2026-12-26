@@ -3,8 +3,7 @@
 The betta, the plants, the driftwood and the empty tank were generated with Google Gemini's image
 model (Nano Banana), each on a plain blue backdrop, then cut out, and arranged in depth. The
 betta is laid on a mesh that the program bends as it swims. They are not photographs of a real
-tank, but the betta is modelled on one the author kept: black in front, silvered with age toward
-the tail.
+tank, but the betta is modelled on one the author kept: jet black, with peach fins.
 
 - `betta.webp`: the betta, without its breast fins
 - `fin.webp`: a breast fin

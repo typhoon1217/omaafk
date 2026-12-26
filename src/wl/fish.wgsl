@@ -2,9 +2,10 @@
 // picture of its own, which scene.wgsl then sets in the tank and mirrors in the surface.
 
 const K: f32 = 0.6394;
-const SNOUT_X: f32 = 1335.7;
-const TAIL_X: f32 = 562.7;
-const AXIS_Y: f32 = 530.7;
+const SNOUT_X: f32 = 1305.7;
+const TAIL_X: f32 = 549.9;
+const AXIS_Y: f32 = 476.4;
+const SLIM: f32 = 0.86;
 const UNIT: f32 = 1400.0; // mesh lengths to one of betta.rs's body units
 const NODES: i32 = 24;
 
@@ -61,33 +62,39 @@ fn bump(p: vec2f, c: vec2f, r: vec2f) -> f32 {
     return exp(-dot(q, q));
 }
 
-fn body_at(x0: f32, y0: f32, fin: f32, thick: f32, side: f32) -> vec3f {
+fn body_at(x0: f32, y0: f32, fin: f32, thick: f32, side: f32, root: vec2f) -> vec3f {
     var x = x0;
     var y = y0;
     let u = (SNOUT_X - x) / (SNOUT_X - TAIL_X);
     let angle = atan2(y - AXIS_Y, x - TAIL_X - 245.0);
     let gill = pose.life.x;
     let mouth = pose.life.y;
-    let fold = pose.life.z;
+    let fold = clamp(pose.life.z, 0.0, 1.0);
     let ph = pose.wave.z;
     let drift = pose.body.z;
 
     // the jaw drops, the lips push out a little
     let q = vec2f(x0, y0) / K;
-    let jaw = smoothstep(1985.0, 2065.0, q.x) * smoothstep(846.0, 872.0, q.y);
-    let lip = smoothstep(2016.0, 2076.0, q.x);
+    let jaw = smoothstep(1945.0, 2020.0, q.x) * smoothstep(724.0, 750.0, q.y);
+    let lip = smoothstep(1970.0, 2030.0, q.x);
     y += mouth * (jaw * 11.0 - lip * (1.0 - jaw) * 3.0);
     x += mouth * lip * 4.0;
     // the gill covers lift, the throat swells
-    let cover = bump(vec2f(x0, y0), vec2f(1752.0, 870.0), vec2f(85.0, 120.0));
-    let throat = bump(vec2f(x0, y0), vec2f(1830.0, 1000.0), vec2f(110.0, 50.0));
+    let cover = bump(vec2f(x0, y0), vec2f(1706.0, 765.0), vec2f(85.0, 120.0));
+    let throat = bump(vec2f(x0, y0), vec2f(1790.0, 895.0), vec2f(110.0, 50.0));
     x -= gill * cover * 3.5;
     y += gill * throat * 7.0;
 
-    // fins fold toward the axis and trail back as it swims
-    let dy = y - AXIS_Y;
-    x -= fold * 0.42 * fin * abs(dy);
-    y = AXIS_Y + dy * (1.0 - fold * fin);
+    // the fins close like fans: each ray swings back about its root until they trail together.
+    // The body is drawn a little slimmer than its picture
+    if (fin > 0.0) {
+        let d = vec2f(x, y) - root;
+        let ray = atan2(d.y, -d.x) * (1.0 - fold * (0.76 + 0.05 * fin));
+        x = root.x - length(d) * cos(ray);
+        y = AXIS_Y + (root.y - AXIS_Y) * SLIM + length(d) * sin(ray);
+    } else {
+        y = AXIS_Y + (y - AXIS_Y) * SLIM;
+    }
     // slow waves run out through them, in their plane ...
     x += drift * 15.0 * pow(fin, 1.2) * cos(ph - 4.6 * fin - 2.0 * u);
     y += drift * 21.0 * pow(fin, 1.2) * sin(ph - 4.0 * fin - 2.6 * u);
@@ -100,7 +107,7 @@ fn body_at(x0: f32, y0: f32, fin: f32, thick: f32, side: f32) -> vec3f {
     var z = reach * (pow(max(u - 0.12, 0.0), 1.6) * sin(pose.wave.x - 3.6 * u) - 0.09 * (1.0 - smoothstep(0.0, 0.5, u)) * sin(pose.wave.x - 0.6));
     z += drift * 46.0 * pow(fin, 1.3) * sin(ph - 4.4 * fin - 2.2 * u);
     z += drift * 20.0 * pow(fin, 1.5) * sin(ph * 1.41 + 5.0 * angle - 2.0 * fin);
-    z += (9.0 + 24.0 * max(fold, 0.0)) * fin * sin(26.0 * angle + 0.8 * sin(ph));
+    z += (9.0 + 13.0 * fold) * fin * sin(26.0 * angle + 0.8 * sin(ph));
     z += pose.wave.w * 150.0 * pow(fin, 1.2) * (0.75 + 0.35 * sin(angle));
     z += side * (thick * (1.0 + 0.05 * gill * throat) + gill * cover * 13.0);
 
@@ -115,8 +122,8 @@ fn fin_at(r: f32, w0: f32, far: f32, side: f32) -> vec3f {
     let w = w0 * f.w * (1.0 - 0.18 * (1.0 - far));
     let twist = f.y * far;
     let ripple = 6.0 * pow(far, 1.5) * sin(0.085 * w0 + f.z - 1.2);
-    let x = 1695.0 * K - r * cos(open) * 0.978 - w * 0.125;
-    let y = 930.0 * K + w * cos(twist) + r * 0.208;
+    let x = 1650.0 * K - r * cos(open) * 0.978 - w * 0.125;
+    let y = 805.0 * K + w * cos(twist) + r * 0.208;
     // folding in, it lies along the flank instead of going through it
     let off = r * sin(open) + w * sin(twist) * 0.8 + ripple;
     let z = side * (52.0 + max(off, 30.0 * smoothstep(0.0, 0.3, far)));
@@ -125,7 +132,7 @@ fn fin_at(r: f32, w0: f32, far: f32, side: f32) -> vec3f {
 }
 
 @vertex
-fn vs(@location(0) at: vec4f, @location(1) more: vec4f, @location(2) uv: vec2f) -> V {
+fn vs(@location(0) at: vec4f, @location(1) more: vec4f, @location(2) uv: vec2f, @location(3) root: vec2f) -> V {
     var p: vec3f;
     var a: vec3f;
     var b: vec3f;
@@ -135,13 +142,13 @@ fn vs(@location(0) at: vec4f, @location(1) more: vec4f, @location(2) uv: vec2f) 
         a = fin_at(at.x + e, at.y, at.z, more.z);
         b = fin_at(at.x, at.y + e, at.z, more.z);
     } else {
-        p = body_at(at.x, at.y, at.z, at.w, more.z);
-        a = body_at(at.x + e, at.y, at.z, at.w + more.x * e, more.z);
-        b = body_at(at.x, at.y + e, at.z, at.w + more.y * e, more.z);
+        p = body_at(at.x, at.y, at.z, at.w, more.z, root);
+        a = body_at(at.x + e, at.y, at.z, at.w + more.x * e, more.z, root + vec2f(e, 0.0) * select(0.0, 1.0, at.z == 0.0));
+        b = body_at(at.x, at.y + e, at.z, at.w + more.y * e, more.z, root + vec2f(0.0, e) * select(0.0, 1.0, at.z == 0.0));
     }
     var o: V;
     let near = 3.0 / (3.0 + p.z);
-    o.pos = vec4f(p.x * near / 0.60, p.y * near / 0.42, 0.5 + 0.6 * p.z, 1.0);
+    o.pos = vec4f(p.x * near / 0.70, p.y * near / 0.42, 0.5 + 0.6 * p.z, 1.0);
     o.uv = uv;
     o.normal = cross(a - p, b - p) * 1.0e4;
     o.kind = more.zw;
@@ -156,27 +163,27 @@ fn shade(in: V) -> vec4f {
     var glint = 0.0;
     var dark = 1.0;
     if (in.kind.y > 0.5) {
-        c = textureSample(fin_tex, smp, uv) * vec4f(1.15, 1.02, 0.82, 1.0) * 0.52;
+        c = textureSample(fin_tex, smp, uv) * vec4f(0.85, 0.78, 0.70, 1.0) * 0.34;
     } else {
         // the eyeball turns in its socket: the iris slides, the rim stays
-        let d = px - vec2f(1940.0, 853.0);
+        let d = px - vec2f(1889.0, 745.0);
         let r = length(d);
         let gaze = select(pose.eyes.zw, pose.eyes.xy, in.kind.x < 0.0);
-        uv -= gaze * 17.0 * smoothstep(52.0, 38.0, r) / vec2f(2304.0, 1728.0);
+        uv -= gaze * 17.0 * smoothstep(50.0, 36.0, r) / vec2f(2304.0, 1728.0);
         c = textureSample(skin_tex, smp, uv);
         // a black eye: the iris barely shows round the pupil, and the light on it tells where it looks
         let ir = length(d - gaze * 17.0);
-        let ball = smoothstep(48.0, 42.0, r);
+        let ball = smoothstep(54.0, 46.0, r);
         let iris = smoothstep(21.0, 27.0, ir) * smoothstep(44.0, 36.0, ir);
         let grey = dot(c.rgb, vec3f(0.3, 0.6, 0.1));
-        c = vec4f(mix(c.rgb, vec3f(0.55, 0.60, 0.68) * grey * (0.30 + 0.35 * iris), ball), c.a);
+        c = vec4f(mix(c.rgb, vec3f(0.55, 0.60, 0.68) * grey * (0.10 + 0.14 * iris), ball), c.a);
         let g = d - vec2f(9.0, -17.0) - gaze * 7.0;
-        glint = 0.85 * smoothstep(7.5, 3.0, length(g)) + 0.25 * smoothstep(5.0, 1.5, length(d - vec2f(-12.0, 15.0)));
+        glint = 0.85 * smoothstep(7.5, 3.0, length(g));
         // a dark gap opens behind the gill cover, and between the lips
-        let w = (px - vec2f(1835.0, 872.0)) / vec2f(118.0, 118.0);
+        let w = (px - vec2f(1790.0, 765.0)) / vec2f(118.0, 118.0);
         let behind = smoothstep(0.10, 0.0, abs(length(w) - 1.0)) * smoothstep(0.1, -0.4, w.x);
-        let m0 = vec2f(2032.0, 902.0);
-        let m1 = vec2f(2080.0, 849.0);
+        let m0 = vec2f(1985.0, 785.0);
+        let m1 = vec2f(2030.0, 726.0);
         let t = clamp(dot(px - m0, m1 - m0) / dot(m1 - m0, m1 - m0), 0.0, 1.0);
         let lips = smoothstep(11.0, 3.0, length(px - mix(m0, m1, t)));
         dark = (1.0 - 0.65 * behind * pose.life.x) * (1.0 - 0.8 * lips * pose.life.y);
@@ -196,7 +203,7 @@ fn shade(in: V) -> vec4f {
     // scales flash where the light grazes them, steel blue to gold with the angle
     let sheen = mix(vec3f(0.55, 0.72, 0.95), vec3f(1.0, 0.82, 0.45), smoothstep(0.2, 0.9, facing));
     if (in.kind.y < 0.5) {
-        rgb += sheen * gloss * body * c.a * (0.05 + 1.1 * lum) * 0.55;
+        rgb += sheen * gloss * body * c.a * (0.03 + 1.1 * lum) * 0.22;
         rgb += vec3f(0.95, 1.0, 0.98) * glint * c.a;
     }
     return vec4f(min(rgb, vec3f(1.0)), c.a);

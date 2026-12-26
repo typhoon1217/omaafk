@@ -263,7 +263,7 @@ impl FishRes {
                     buffers: &[wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<super::fish::Vertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x2],
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x2, 3 => Float32x2],
                     }],
                     compilation_options: Default::default(),
                 },
@@ -303,12 +303,12 @@ impl FishRes {
 
     /// A picture as sharp as the betta gets on a screen this many pixels high
     fn target(device: &wgpu::Device, screen: u32) -> FishTarget {
-        let w = (screen as f32 * 0.72).clamp(256.0, 1536.0) as u32;
+        let w = (screen as f32 * 0.84).clamp(300.0, 1792.0) as u32;
         let make = |format, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("betta's picture"),
-                    size: wgpu::Extent3d { width: w, height: w * 7 / 10, depth_or_array_layers: 1 },
+                    size: wgpu::Extent3d { width: w, height: w * 6 / 10, depth_or_array_layers: 1 },
                     mip_level_count: 1,
                     sample_count: samples,
                     dimension: wgpu::TextureDimension::D2,

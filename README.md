@@ -210,11 +210,11 @@ blender -b out/fireplace.blend -P fireplace.py -- render
 ../make-loop.sh out/frames fireplace.mp4    # crossfades the seam so it loops forever
 ```
 
-The aquarium's betta, plants and empty tank are pictures generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), each cut out on its own. The plants are set at eight depths that sway one by one, and give way when the betta swims past. The betta is a mesh bent in real time: it swims in fits and starts, its spine follows its head round a turn, the long fins trail behind, the breast fins whir, the eyes dart about, and gills and mouth breathe. The shader adds the rippling surface with its reflections, the light and the bubbles. To pack the pictures again:
+The aquarium's betta, plants and empty tank are pictures generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), each cut out on its own. The plants are set at eight depths that sway one by one, and give way when the betta swims past. The betta is a mesh bent in real time: it swims in fits and starts, its spine follows its head round a turn, the long fins trail closed and open like fans to flare or stretch, the breast fins whir, the eyes dart about, and gills and mouth breathe. The shader adds the rippling surface with its reflections, the light and the bubbles. To pack the pictures again:
 
 ```sh
 python3 scenes/blender/tank.py PICTURES /tmp/tank          # needs numpy and Pillow
-python3 scenes/blender/fish.py PICTURES/mybetta_asset.png PICTURES/mybetta_aged.png /tmp/fish.png
+python3 scenes/blender/fish.py PICTURES/mybetta_portrait.png /tmp/fish.png
 python3 scenes/blender/cut.py PICTURES/pec.png /tmp/pec.png
 scenes/blender/pack.sh /tmp/tank /tmp/fish.png /tmp/pec.png   # writes src/wl/aquarium/*.webp
 ```

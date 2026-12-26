@@ -318,10 +318,10 @@ fn fs_aquarium(in: VOut) -> @location(0) vec4f {
 /// The betta at p (premultiplied), from the picture fish.wgsl has drawn of it
 fn betta_at(p: vec2f) -> vec4f {
     let q = (p - u.betta[0].xy) / u.betta[0].z;
-    if (abs(q.x) > 0.598 || abs(q.y) > 0.418) {
+    if (abs(q.x) > 0.698 || abs(q.y) > 0.418) {
         return vec4f(0.0);
     }
-    return textureSampleLevel(fish_tex, low_smp, vec2f(q.x / 1.2 + 0.5, 0.5 - q.y / 0.84), 0.0);
+    return textureSampleLevel(fish_tex, low_smp, vec2f(q.x / 1.4 + 0.5, 0.5 - q.y / 0.84), 0.0);
 }
 
 /// How far the water has carried a leaf at p, standing h above its root: slow swells crossing
