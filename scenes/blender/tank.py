@@ -1,108 +1,136 @@
-"""Plants the aquarium (build-time tool): python3 tank.py PICTURES_DIR OUT_DIR
+"""Takes one photograph-like picture of the tank apart into the layers the betta swims between.
 
-Each plant is a picture of its own (see src/wl/aquarium/CREDITS.md). They are cut out and set at
-different depths, one 2048x1152 see-through layer a depth, which the shader sways one by one:
+  python3 scenes/blender/tank.py SCENE.png FERN_BLUE.png LANTERN_GREEN.png OUT_DIR
 
-  layer_0 far, out of focus    layer_1 back row         layer_2 middle clumps
-  layer_3 driftwood            layer_4 front clumps     layer_5 carpet
-  layer_6 floating plants      layer_7 leaves against the lens, out of focus
-  water.png  the empty tank    aux.png  R = the driftwood's leaves, which sway though it doesn't
+SCENE is the whole tank; FERN_BLUE and LANTERN_GREEN are the same picture with all but the fern
+or the lantern keyed out, and give only their outlines (and what the bushes hide of the
+lantern). Every layer keeps its place, so laid over each other they are the scene again.
+Writes tank.png (the scene, filled in behind what moves), fern, lantern, bamboo, bushes (RGBA)
+and aux.png (G: sand that takes the light, B: feathery plants that stir). Then run pack.sh.
 """
-
-import os
 import sys
-
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
-from cut import cut
-
-W, H = 2048, 1152
-SRC, OUT = sys.argv[1:3]
-cache = {}
+SCENE, FERN, LANTERN, OUT = sys.argv[1:5]
+CROP = (0, 0, 2522, 1419)  # 16:9 out of 2688x1512
+SIZE = (2048, 1152)
 
 
-def picture(name, box=(0, 0, 1, 1)):
-    """the cut-out, premultiplied, trimmed to what is there within box (fractions)"""
-    if (name, box) not in cache:
-        im = Image.open(os.path.join(SRC, name + ".png"))
-        w, h = im.size
-        x = cut(im.crop((int(box[0] * w), int(box[1] * h), int(box[2] * w), int(box[3] * h))), 1.0, True)
-        if name not in ("front", "plants1"):
-            x[int(h * 0.8) :, int(w * 0.88) - int(box[0] * w) :] = 0  # the corner, outside the subject
-        x[..., :3] *= x[..., 3:]
-        ys, xs = np.nonzero(x[..., 3] > 0.3)
-        cache[name, box] = x[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
-    return cache[name, box]
+def load(f):
+    return np.asarray(Image.open(f).convert("RGB"), np.float32) / 255
 
 
-def channels(x, fn):
-    return np.dstack([np.asarray(fn(Image.fromarray(x[..., k].astype(np.float32), "F"))) for k in range(x.shape[2])])
+def blur(a, r):
+    im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    return np.asarray(im.filter(ImageFilter.GaussianBlur(r)), np.float32) / 255
 
 
-def put(layer, x, cx, base, height, flip=False, light=1.0, width=None):
-    """sets x on layer: its middle at cx, its foot at base (fractions, y up), so tall"""
-    h = int(height * H)
-    w = int(width * W) if width else int(x.shape[1] * h / x.shape[0])
-    x = channels(x, lambda im: im.resize((w, h), Image.LANCZOS))
-    if flip:
-        x = x[:, ::-1]
-    x = np.clip(x, 0, 1) * np.array([light, light, light, 1])
-    x0, y0 = int(cx * W - w / 2), int((1 - base) * H - h)
-    a0, b0, a1, b1 = max(x0, 0), max(y0, 0), min(x0 + w, W), min(y0 + h, H)
-    part = x[b0 - y0 : b1 - y0, a0 - x0 : a1 - x0]
-    layer[b0:b1, a0:a1] = part + layer[b0:b1, a0:a1] * (1 - part[..., 3:])
+def grow(a, r):
+    im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    return np.asarray(im.filter(ImageFilter.MaxFilter(2 * r + 1)), np.float32) / 255
 
 
-def blur8(a, r):
-    return np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)), dtype=np.float32) / 255
+def ramp(x, a, b):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
 
 
-def soft(x, r):
-    return np.dstack([blur8(np.clip(x[..., k], 0, 1), r) for k in range(4)])
+def fill(rgb, hole):
+    """Fills the hole from its surroundings, coarse to fine."""
+    w = 1 - hole[..., None]
+    levels = [(rgb * w, w)]
+    while min(levels[-1][0].shape[:2]) > 4:
+        c, k = levels[-1]
+        h, v = c.shape[0] // 2 * 2, c.shape[1] // 2 * 2
+        half = lambda x: (x[0:h:2, 0:v:2] + x[1:h:2, 0:v:2] + x[0:h:2, 1:v:2] + x[1:h:2, 1:v:2]) / 4
+        levels.append((half(c), half(k)))
+    c, k = levels[-1]
+    out = c / np.maximum(k, 1e-4)
+    for c, k in reversed(levels[:-1]):
+        size = (c.shape[1], c.shape[0])
+        up = np.stack([np.asarray(Image.fromarray(out[..., i]).resize(size, Image.BILINEAR)) for i in range(3)], -1)
+        k1 = np.clip(k, 0, 1)
+        out = c + up * (1 - k1)
+    return out
 
 
-layers = [np.zeros((H, W, 4), dtype=np.float32) for _ in range(8)]
-far, back, middle, wood, front, carpet, floating, lens = layers
+scene, fern, lantern = load(SCENE), load(FERN), load(LANTERN)
+H, W = scene.shape[:2]
+yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
 
-put(far, picture("plants1"), 0.5, 0.06, 0.60, flip=True, width=1.12)
-layers[0] = far = soft(far, 5)
+fern_a = 1 - ramp(fern[..., 2] - np.maximum(fern[..., 0], fern[..., 1]), 0.05, 0.45)
+lantern_a = 1 - ramp(lantern[..., 1] - np.maximum(lantern[..., 0], lantern[..., 2]), 0.05, 0.40)
+for a in (fern_a, lantern_a):  # not the mark in the corner
+    a[(yy > 1330) & (xx > 2480)] = 0
+lantern_a *= ramp(yy, 232, 262)  # its top is up among the reflections, and stays there
 
-put(back, picture("vallis"), 0.155, 0.10, 0.70)
-put(back, picture("cabomba"), 0.045, 0.10, 0.60)
-put(back, picture("ludwigia"), 0.29, 0.12, 0.44)
-put(back, picture("cabomba"), 0.70, 0.12, 0.42, flip=True)
-put(back, picture("vallis"), 0.83, 0.10, 0.66, flip=True)
-put(back, picture("ludwigia"), 0.955, 0.10, 0.62, flip=True)
-layers[1] = back = soft(back, 0.9)
+# the bushes: the greenest things low in front
+green = scene[..., 1] - np.maximum(scene[..., 0], scene[..., 2])
+where = np.zeros((H, W), np.float32)
+where[1000:1320, 1232:1600] = 1
+where[1000:1375, 1880:2400] = 1
+leafy = ramp(green, 0.035, 0.10)
+closed = 1 - grow(1 - grow(leafy, 3), 3)  # with the stems and shaded leaves between
+bushes_a = np.maximum(leafy, closed * ramp(blur(leafy, 12), 0.25, 0.5)) * blur(where, 6)
 
-put(middle, picture("sword"), 0.93, 0.08, 0.50)
-put(middle, picture("plants0"), 0.02, 0.06, 0.755)
-put(middle, picture("fern"), 0.735, 0.12, 0.27)
+# the near stalks, traced down both sides (y, left, right) and drawn to the nearest edge
+STALKS = [
+    [(124, 200, 316), (470, 270, 380), (850, 340, 448), (1150, 380, 476), (1335, 408, 496)],
+    [(124, 410, 520), (450, 428, 537), (650, 464, 560), (990, 486, 583), (1250, 500, 602)],
+    [(140, 2344, 2448), (330, 2334, 2440), (580, 2318, 2420), (810, 2280, 2386), (1040, 2270, 2366), (1180, 2262, 2350)],
+    [(140, 2472, 2586), (330, 2462, 2580), (620, 2436, 2544), (950, 2404, 2512), (1290, 2394, 2484)],
+]
+grad = np.abs(np.diff(blur(scene.mean(-1), 2), axis=1, append=0))
+stalks = Image.new("L", (W, H), 0)
+for s in STALKS:
+    ys = np.arange(s[0][0], s[-1][0])
+    sides = []
+    for k in (1, 2):
+        guess = np.interp(ys, [p[0] for p in s], [p[k] for p in s])
+        near = np.arange(-12, 13)
+        cost = np.stack([grad[ys, np.clip((guess + d).astype(int), 0, W - 1)] - 0.0006 * abs(d) for d in near])
+        off = near[cost.argmax(0)].astype(np.float32)
+        off = np.array([np.median(off[max(0, i - 35):i + 36]) for i in range(len(off))])
+        sides.append(guess + np.convolve(np.pad(off, 15, mode="edge"), np.ones(31) / 31, "valid"))
+    left, right = sides
+    ImageDraw.Draw(stalks).polygon(
+        [(float(x) + 1.5, float(y)) for x, y in zip(left, ys)] + [(float(x) - 1.5, float(y)) for x, y in zip(right[::-1], ys[::-1])], fill=255)
+bamboo_a = blur(np.asarray(stalks, np.float32) / 255, 1.0) * (1 - fern_a) * (1 - bushes_a)
 
-put(wood, picture("wood"), 0.345, 0.10, 0.56)
+# what the bushes hide of the lantern comes from its own picture
+under = grow(bushes_a, 5)[..., None]
+lantern_rgb = scene * (1 - under) + lantern * under
+base = scene * (1 - lantern_a[..., None] * under) + lantern * lantern_a[..., None] * under
+hole = np.maximum(grow(fern_a, 2), grow(bushes_a, 2) * (1 - lantern_a)) * (1 - np.clip(bamboo_a * 2, 0, 1))
+base = fill(base, np.clip(hole * 1.5, 0, 1))
 
-put(front, picture("crypt"), 0.60, 0.11, 0.21)
-put(front, picture("fern"), 0.12, 0.08, 0.30, flip=True)
-put(front, picture("crypt"), 0.86, 0.06, 0.28, flip=True)
+sand = ramp(scene.min(-1), 0.42, 0.62) * ramp(yy, 1010, 1120) * (1 - ramp(yy, 1370, 1400))
+sand = np.maximum(blur(sand, 5), blur(np.clip(hole, 0, 1) * (yy > 1150), 5))
+sand *= (1 - blur(lantern_a, 3)) * (1 - bamboo_a)
+stir = np.zeros((H, W), np.float32)
+stir[680:1180, 0:350] = 1
+stir[340:900, 2590:] = 1
+stir = blur(stir, 45) * (1 - blur(grow(np.asarray(stalks, np.float32) / 255, 8), 6))
 
-put(carpet, picture("front", (0.04, 0, 0.945, 1)), 0.5, -0.06, 0.33, width=1.02)
 
-put(floating, picture("float"), 0.21, 0.70, 0.27)
-put(floating, picture("float"), 0.86, 0.76, 0.21, flip=True)
+def save(name, a):
+    im = Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).crop(CROP)
+    if a.shape[-1] == 4:  # shrunk with its colour weighted by alpha, and the colour bled outward
+        p = np.asarray(im, np.float32) / 255
+        rgb = fill(p[..., :3], 1 - (p[..., 3] > 0.6))
+        im = Image.merge("RGBA", (*Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).split(), im.getchannel("A")))
+        c = im.convert("RGB").resize(SIZE, Image.LANCZOS)
+        im = Image.merge("RGBA", (*c.split(), im.getchannel("A").resize(SIZE, Image.LANCZOS)))
+    else:
+        im = im.resize(SIZE, Image.LANCZOS)
+    im.save(f"{OUT}/{name}.png")
 
-put(lens, picture("vallis"), -0.015, -0.25, 0.95, light=0.55)
-put(lens, picture("crypt"), 1.02, -0.22, 0.46, light=0.5)
-layers[7] = soft(lens, 13)
 
-os.makedirs(OUT, exist_ok=True)
-for i, x in enumerate(layers):
-    a = x[..., 3:]
-    straight = np.dstack([x[..., :3] / np.maximum(a, 1e-3), a])
-    Image.fromarray((np.clip(straight, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, f"layer_{i}.png"))
-
-Image.open(os.path.join(SRC, "water.png")).convert("RGB").resize((W, H), Image.LANCZOS).save(os.path.join(OUT, "water.png"))
-green = np.clip((wood[..., 1] - np.maximum(wood[..., 0], wood[..., 2]) - 0.05) * 6, 0, 1)
-leaves = np.clip(blur8(green, 14) * 1.6, 0, 1)
-aux = np.dstack([leaves, np.zeros_like(leaves), np.zeros_like(leaves)])
-Image.fromarray((aux * 255).astype(np.uint8)).resize((512, 288), Image.LANCZOS).save(os.path.join(OUT, "aux.png"))
+rgba = lambda c, a: np.dstack([c, a])
+save("tank", base)
+save("fern", rgba(scene, fern_a))
+save("lantern", rgba(lantern_rgb, lantern_a))
+save("bamboo", rgba(scene, bamboo_a))
+save("bushes", rgba(scene, bushes_a))
+save("aux", np.dstack([np.zeros_like(sand), sand, stir]))

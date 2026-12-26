@@ -138,16 +138,12 @@ fn blank() -> (u32, u32, Vec<u8>) {
 /// and the empty tank last, and the shader's masks. Other scenes get one clear texel for each.
 fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [wgpu::TextureView; 2] {
     let load = |b: &[u8]| if on { webp(b).unwrap_or_else(blank) } else { blank() };
-    let layers: [&[u8]; 9] = [
-        include_bytes!("aquarium/layer_0.webp"),
-        include_bytes!("aquarium/layer_1.webp"),
-        include_bytes!("aquarium/layer_2.webp"),
-        include_bytes!("aquarium/layer_3.webp"),
-        include_bytes!("aquarium/layer_4.webp"),
-        include_bytes!("aquarium/layer_5.webp"),
-        include_bytes!("aquarium/layer_6.webp"),
-        include_bytes!("aquarium/layer_7.webp"),
-        include_bytes!("aquarium/water.webp"),
+    let layers: [&[u8]; 5] = [
+        include_bytes!("aquarium/fern.webp"),
+        include_bytes!("aquarium/lantern.webp"),
+        include_bytes!("aquarium/bamboo.webp"),
+        include_bytes!("aquarium/bushes.webp"),
+        include_bytes!("aquarium/tank.webp"),
     ];
     // decoding takes a while: a thread each
     let layers: Vec<_> = std::thread::scope(|s| {

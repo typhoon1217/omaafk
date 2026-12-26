@@ -163,7 +163,10 @@ fn shade(in: V) -> vec4f {
     var glint = 0.0;
     var dark = 1.0;
     if (in.kind.y > 0.5) {
-        c = textureSample(fin_tex, smp, uv) * vec4f(0.85, 0.78, 0.70, 1.0) * 0.34;
+        // clear, with dark rays: hardly more than a shimmer
+        c = textureSample(fin_tex, smp, uv);
+        let rays = dot(c.rgb, vec3f(0.33)) / max(c.a, 0.05);
+        c = vec4f(vec3f(0.17, 0.17, 0.19) * (0.5 + rays), 1.0) * c.a * (0.20 + 0.34 * smoothstep(0.75, 0.35, rays));
     } else {
         // the eyeball turns in its socket: the iris slides, the rim stays
         let d = px - vec2f(1889.0, 745.0);
