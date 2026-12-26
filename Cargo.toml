@@ -28,6 +28,7 @@ wgpu = { version = "24", default-features = false, features = ["wgsl"] }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 # 유리 패널 (CPU 로 그린다)
+image-webp = "0.2"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
 regex-lite = "0.1"
 sha2 = "0.10"

@@ -10,12 +10,16 @@ struct U {
     _p0: f32,
     _p1: f32,
     agents: array<vec4f, 4>, // 에이전트마다 1 idle, 2 working, 3 done, 4 blocked
-    // the aquarium's fish, from gpu.rs fish_params: (x, y, length, heading), (phase, state, depth, kind)
-    fish: array<vec4f, 32>,
+    // the aquarium's betta, from betta.rs params: (centre x, y, size, tilt), (layer a, layer b,
+    // mix, mirrored), the same for the clip fading out, (its weight, depth, -, -)
+    betta: array<vec4f, 4>,
 };
 @group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var sprites: texture_2d<f32>;
-@group(0) @binding(2) var sprite_smp: sampler;
+// the aquarium's pictures (scenes/blender/, src/wl/aquarium/CREDITS.md); one blank texel in other scenes
+@group(0) @binding(1) var betta_tex: texture_2d_array<f32>;
+@group(0) @binding(2) var pic_smp: sampler;
+@group(0) @binding(3) var plants_tex: texture_2d<f32>;
+@group(0) @binding(4) var masks_tex: texture_2d<f32>;
 
 struct VOut {
     @builtin(position) pos: vec4f,
@@ -268,287 +272,139 @@ fn stones(p: vec2f, px: f32, light: vec3f, wet: f32) -> vec4f {
 }
 
 // ---- aquarium ----------------------------------------------------------------
-// One agent is one fish. working = goldfish darting about, idle = silver gourami
-// browsing near the sand, done = glowing emerald tetra, blocked = red betta hovering
-// near the surface, pulsing. Without agents five fish just swim.
+// One betta in a planted tank. The plants and sand are cut from a photo, so the betta passes
+// behind them; the betta's clips are a photo brought to life in Blender. The rest is worked out
+// here: the water's glow, light rippling over the bottom, shafts from the surface, the plants'
+// sway, bubbles and motes. Pictures hold display values, so
+// everything below blends in display space, without tonemap().
 
-fn floor_y(x: f32, H: f32) -> f32 {
-    return (0.15 + 0.03 * sin(x * 1.7 + 0.5) + 0.035 * (fbm(vec2f(x * 1.2, 0.3)) - 0.5)) * H;
+const TANK_ASPECT: f32 = 16.0 / 9.0;
+const TANK_SURFACE: f32 = 1.0;
+
+/// Screen uv to the tank picture's uv (both y up): cover the screen, cropping what's over
+fn tank_uv(uv: vec2f) -> vec2f {
+    if (u.aspect > TANK_ASPECT) {
+        return vec2f(uv.x, 0.5 + (uv.y - 0.5) * TANK_ASPECT / u.aspect);
+    }
+    return vec2f(0.5 + (uv.x - 0.5) * u.aspect / TANK_ASPECT, uv.y);
 }
 
-fn aq_water(y: f32) -> vec3f {
-    return mix(vec3f(0.004, 0.035, 0.06), vec3f(0.05, 0.33, 0.40), pow(clamp(y, 0.0, 1.0), 1.25));
+/// Open water at p: lit from above, brightest under the lamp, deepening toward the bottom
+fn water(p: vec2f) -> vec3f {
+    let q = vec2f((p.x - 0.86) * 0.62, 1.12 - p.y);
+    let d = clamp(length(q) / 1.18, 0.0, 1.0);
+    var c = mix(vec3f(0.80, 0.97, 0.92), vec3f(0.42, 0.80, 0.80), smoothstep(0.0, 0.42, d));
+    c = mix(c, vec3f(0.13, 0.50, 0.62), smoothstep(0.22, 0.78, d));
+    return mix(c, vec3f(0.04, 0.25, 0.40), smoothstep(0.60, 1.0, d));
 }
 
-struct Fish {
-    kind: i32, // 0 goldfish, 1 gourami, 2 tetra, 3 betta
-};
+/// First pass, at low resolution: the light. rgb is added (shafts, motes, the surface), a is
+/// how strongly the caustics fall on what's there.
+@fragment
+fn fs_aquarium(in: VOut) -> @location(0) vec4f {
+    let b = tank_uv(in.uv);
+    let p = vec2f(b.x * TANK_ASPECT, b.y);
+    let t = u.time;
+    let mask = textureSampleLevel(masks_tex, pic_smp, vec2f(b.x, 1.0 - b.y), 0.0);
 
-/// One frame of a species' swim cycle from the Blender-rendered atlas (premultiplied).
-/// q: x -1..1 tail to head, y -0.5..0.5; 8 columns, two rows of 8 frames per species.
-fn sprite_frame(q: vec2f, kind: i32, f: i32, lod: f32) -> vec4f {
-    let col = f32(f % 8);
-    let row = f32(kind * 2 + f / 8);
-    let inset = 1.0 / 256.0;
-    let lq = clamp(vec2f((q.x + 1.0) * 0.5, 0.5 - q.y), vec2f(inset), vec2f(1.0 - inset));
-    let uv = vec2f((col + lq.x) / 8.0, (row + lq.y) / 8.0);
-    return textureSampleLevel(sprites, sprite_smp, uv, lod);
+    // on the sand the pattern is foreshortened
+    let ca = caustic(vec2f(p.x * 8.0, p.y * 26.0), t * 1.2) * mask.r;
+
+    let sx = p.x + (1.0 - p.y) * 0.28;
+    var shafts = pow(noise(vec2f(sx * 4.0, t * 0.09)), 2.5) * 0.9 + pow(noise(vec2f(sx * 11.0 + 3.0, t * 0.15)), 3.0) * 0.5;
+    shafts *= smoothstep(0.05, 0.95, p.y);
+    var add = vec3f(0.55, 0.85, 0.80) * shafts * 0.17;
+
+    // the surface, just out of sight, glittering down
+    let top = smoothstep(0.90, 1.0, p.y);
+    if (top > 0.0) {
+        add += vec3f(0.45, 0.75, 0.75) * caustic(vec2f(p.x * 5.0, p.y * 20.0), t * 1.2) * top * top * 0.16;
+    }
+
+    // motes drifting in two depths
+    for (var m = 0; m < 2; m++) {
+        let g = p * select(26.0, 48.0, m == 1) + vec2f(t * 0.10 * (1.0 + f32(m)), sin(t * 0.12 + f32(m)) * 1.2 - t * 0.08);
+        let id = floor(g);
+        let off = vec2f(hash(id + 7.0), hash(id + 13.0)) - 0.5;
+        let on = step(0.978, hash(id + f32(m) * 31.0));
+        add += vec3f(0.6, 0.75, 0.7) * on * smoothstep(0.16, 0.0, length(fract(g) - 0.5 - off * 0.6)) * 0.22;
+    }
+    return vec4f(add, ca);
 }
 
-/// One fish, length s, centre c, heading by sign(dir), |dir| < 1 squashes it while it turns.
-/// wig is the swim phase: one tail beat per 2π.
-fn draw_fish(p: vec2f, c: vec2f, s: f32, dir: f32, wig: f32, f: Fish, px0: f32, t: f32, glow: f32) -> vec4f {
-    var q = (p - c) / s;
-    if (abs(q.x) > 1.0 || abs(q.y) > 0.5) {
+fn betta_layer(q: vec2f, f: vec4f, lod: f32) -> vec4f {
+    let c = vec2f(select(q.x, -q.x, f.w > 0.5) + 0.5, 0.5 - q.y);
+    return mix(textureSampleLevel(betta_tex, pic_smp, c, i32(f.x), lod), textureSampleLevel(betta_tex, pic_smp, c, i32(f.y), lod), f.z);
+}
+
+/// The betta at p (premultiplied); px is a screen pixel's size
+fn betta_at(p: vec2f, px: f32) -> vec4f {
+    let b = u.betta[0];
+    let q = rot(-b.w) * ((p - b.xy) / b.z);
+    if (max(abs(q.x), abs(q.y)) > 0.498) {
         return vec4f(0.0);
     }
-    q.x = q.x / dir;
-    if (abs(q.x) > 1.0) {
-        return vec4f(0.0);
+    let lod = max(log2(512.0 * px / b.z), 0.0);
+    var c = betta_layer(q, u.betta[1], lod);
+    let old = u.betta[3].x;
+    if (old > 0.0) {
+        c = mix(c, betta_layer(q, u.betta[2], lod), old);
     }
-    // 128 texels per fish unit; a squashed (turning) fish needs a coarser level
-    let lod = max(log2(128.0 * px0 / (s * abs(dir))), 0.0);
-    let fr = fract(wig / 6.2831853) * 16.0;
-    let i0 = i32(floor(fr)) % 16;
-    let i1 = (i0 + 1) % 16;
-    let a = sprite_frame(q, f.kind, i0, lod);
-    let b = sprite_frame(q, f.kind, i1, lod);
-    var px = mix(a, b, fract(fr));
-    if (px.a <= 0.002) {
-        return vec4f(0.0);
-    }
-    var rgb = px.rgb / px.a;
-    // light from the surface ripples over its back
-    rgb += vec3f(0.7, 0.9, 0.8) * caustic(p * 6.0, t) * smoothstep(-0.1, 0.3, q.y) * 0.18;
-    return vec4f(rgb, px.a);
-}
-
-fn blade(p: vec2f, bx: f32, base_y: f32, height: f32, width: f32, t: f32, ph: f32, px: f32) -> vec2f {
-    // returns (coverage, position along the blade)
-    if (p.y < base_y || p.y > base_y + height) {
-        return vec2f(0.0);
-    }
-    let yy = (p.y - base_y) / height;
-    let sway = (sin(t * 0.55 + yy * 2.6 + ph) * 0.09 * yy * yy + sin(t * 1.2 + yy * 6.0 + ph * 2.0) * 0.012 * yy) * height;
-    let dx = p.x - bx - sway;
-    let w = width * (1.0 - 0.8 * yy * yy) * (0.85 + 0.3 * sin(yy * 9.0 + ph));
-    let cov = smoothstep(w + px, w - px, abs(dx)) * smoothstep(1.0, 0.94, yy);
-    return vec2f(cov, yy);
-}
-
-fn fish_total() -> f32 {
-    return clamp(max(u.n, 5.0), 0.0, 16.0);
-}
-
-/// Where fish i is now: one per agent (its state picks the species and how it swims), at least five.
-struct FishP {
-    c: vec2f,
-    s: f32,
-    dir: f32,
-    wig: f32,
-    st: f32,
-    z: f32,
-    glow: f32,
-    fish: Fish,
-};
-
-fn fish_at(i: i32, total: f32, W: f32, H: f32, t: f32) -> FishP {
-    let a = u.fish[i * 2];
-    let b = u.fish[i * 2 + 1];
-    var o: FishP;
-    o.c = a.xy;
-    o.s = a.z;
-    o.dir = a.w;
-    o.wig = b.x;
-    o.st = b.y;
-    o.z = b.z;
-    o.fish.kind = i32(b.w);
-    o.glow = 0.0;
-    if (o.st > 3.5) { o.glow = 0.5 + 0.5 * sin(t * 2.6); } else if (o.st > 2.5) { o.glow = 0.6; }
-    return o;
+    return c;
 }
 
 @group(1) @binding(0) var low_tex: texture_2d<f32>;
 @group(1) @binding(1) var low_smp: sampler;
 
-/// The aquarium's second pass, at screen resolution: the half-resolution water and plants,
-/// then the fish over them, sharp.
+/// Second pass, at screen resolution: tank, betta and front plants under that light
 @fragment
-fn fs_aquarium_fish(in: VOut) -> @location(0) vec4f {
-    let bg = textureSample(low_tex, low_smp, vec2f(in.uv.x, 1.0 - in.uv.y)).rgb;
-    let uv = in.uv;
-    let k = max(1.0, 1.0 / u.aspect);
-    let p = vec2f(uv.x * u.aspect, uv.y) * k;
-    let W = u.aspect * k;
-    let H = k;
+fn fs_aquarium_comp(in: VOut) -> @location(0) vec4f {
+    let light = textureSample(low_tex, low_smp, vec2f(in.uv.x, 1.0 - in.uv.y));
+    let b = tank_uv(in.uv);
+    let p = vec2f(b.x * TANK_ASPECT, b.y);
+    let px = max(abs(dpdx(p.x)), 1e-6);
     let t = u.time;
-    let px = abs(dpdx(p.x)) + 1e-6;
-    let v = uv - 0.5;
-    let vig = 1.0 - dot(v, v) * 0.9;
-    var out = bg;
-    let total = fish_total();
-    for (var i = 0; i < 16; i++) {
-        if (f32(i) >= total) {
-            break;
-        }
-        let fp = fish_at(i, total, W, H, t);
-        if (abs(p.x - fp.c.x) > fp.s || abs(p.y - fp.c.y) > fp.s * 0.5) {
-            continue;
-        }
-        let fsh = draw_fish(p, fp.c, fp.s, fp.dir, fp.wig, fp.fish, px * (1.0 + 1.5 * fp.z), t, fp.glow);
-        if (fsh.a > 0.0) {
-            var fc = fsh.rgb;
-            if (fp.st > 3.5) { fc *= 0.8 + 0.5 * fp.glow; }
-            fc = mix(fc, aq_water(fp.c.y / H) * 1.1, fp.z * 0.6);   // distance haze
-            out = mix(out, tonemap(fc * 1.35 * vig), fsh.a);
-        }
-    }
-    return vec4f(out, 1.0);
-}
+    let tc = vec2f(b.x, 1.0 - b.y);
+    let mask = textureSampleLevel(masks_tex, pic_smp, tc, 0.0);
 
-@fragment
-fn fs_aquarium(in: VOut) -> @location(0) vec4f {
-    let uv = in.uv;
-    let k = max(1.0, 1.0 / u.aspect);
-    let p = vec2f(uv.x * u.aspect, uv.y) * k;
-    let W = u.aspect * k;
-    let H = k;
-    let t = u.time;
-    let px = k / u.res_y;
-    let y01 = p.y / H;
+    // plants lean with the slow water, their tips most
+    let wave = 0.0040 * sin(t * 0.55 + p.x * 3.0 + p.y * 2.0) + 0.0016 * sin(t * 1.25 + p.x * 11.0 + p.y * 5.0);
+    let off = vec2f(wave * mask.g * smoothstep(0.0, 0.03, b.x) * smoothstep(1.0, 0.97, b.x), 0.0);
+    var col = water(p);
 
-    var col = aq_water(y01);
-    // light shafts slanting down from the surface
-    let sx = p.x + (H - p.y) * 0.32;
-    let shafts = pow(noise(vec2f(sx * 3.0, t * 0.10)), 2.5) * 0.9 + pow(noise(vec2f(sx * 8.0 + 3.0, t * 0.17)), 3.0) * 0.5;
-    let shaft_c = vec3f(0.35, 0.6, 0.55) * shafts * smoothstep(0.1, 1.0, y01);
-
-    // far background: a hazy wall of plants
-    let back_top = H * (0.38 + 0.2 * fbm(vec2f(p.x * 1.4, 2.0)));
-    let strands = noise(vec2f(p.x * 22.0 + sin(p.y * 3.0 + t * 0.4) * 0.6, p.y * 1.5));
-    let back_a = smoothstep(back_top + 0.06 * H, back_top - 0.02 * H, p.y + strands * 0.08 * H) * 0.55;
-    col = mix(col, mix(vec3f(0.02, 0.13, 0.10), aq_water(y01) * 1.2, 0.55) * (0.7 + 0.5 * strands), back_a);
-
-    // surface seen from below: a bright rippling band
-    let ys = H * (0.965 + 0.005 * sin(p.x * 9.0 + t * 1.3) + 0.003 * sin(p.x * 23.0 - t * 2.1));
-    let rip = caustic(vec2f(p.x * 5.0, p.y * 20.0), t * 1.5);
-    col = mix(col, mix(vec3f(0.10, 0.42, 0.48), vec3f(0.6, 0.88, 0.9), 0.2 + rip * 0.5), smoothstep(ys - px * 3.0, ys + px * 3.0, p.y));
-    col += vec3f(0.5, 0.8, 0.8) * smoothstep(0.012 * H, 0.0, abs(p.y - ys)) * 0.25;
-
-    // sand with ripples, pebbles near the front and caustics
-    let fy = floor_y(p.x, H);
-    let caust = caustic(p * 15.0, t);
-    if (p.y < fy + px) {
-        let depth_in = clamp((fy - p.y) / (0.15 * H), 0.0, 1.0); // 0 at the far edge, 1 at the front
-        let ripple = sin(p.x * 55.0 + noise(p * 6.0) * 7.0 + p.y * 18.0) * 0.5 + 0.5;
-        var sand = vec3f(0.62, 0.54, 0.40) * (0.85 + 0.15 * hash(floor(p * 300.0))) * (0.82 + 0.18 * ripple);
-        sand *= 0.45 + 0.55 * depth_in;
-        let st = stones(p * vec2f(26.0, 40.0), px * 30.0, normalize(vec3f(0.2, 0.6, 0.75)), 0.4);
-        let peb_mask = smoothstep(0.55, 0.75, noise(p * 5.0)) * depth_in;
-        sand = mix(sand, st.rgb * (0.5 + 0.5 * depth_in), st.a * peb_mask);
-        sand += vec3f(0.6, 0.75, 0.6) * caust * 0.55 * (0.4 + 0.6 * depth_in);
-        sand = mix(sand, aq_water(0.2), (1.0 - depth_in) * 0.45);
-        col = mix(col, sand, smoothstep(fy + px, fy - px, p.y));
-    }
-
-    // rocks
-    for (var r = 0; r < 5; r++) {
-        let rx = W * (0.06 + 0.88 * h1(r, 41));
-        let rr = (0.05 + 0.06 * h1(r, 43)) * H;
-        let c = vec2f(rx, floor_y(rx, H) - rr * 0.3);
-        let q = (p - c) / vec2f(rr * 1.4, rr);
-        let wob = 0.12 * (fbm(vec2f(atan2(q.y, q.x) * 1.6 + f32(r) * 5.0, 1.0)) - 0.5);
-        let d = (length(q) - 1.0 - wob) * rr;
-        if (d < px * 2.0 && q.y > -0.55) {
-            let nz = sqrt(max(1.0 - dot(q, q), 0.05));
-            let gn = vec2f(fbm(p * 30.0 + 1.0), fbm(p * 30.0 + 7.0)) - 0.5;
-            let n = normalize(vec3f(q * 0.9 + gn * 0.9, nz));
-            let L = normalize(vec3f(0.25, 0.8, 0.5));
-            var alb = mix(vec3f(0.30, 0.29, 0.28), vec3f(0.42, 0.38, 0.33), h1(r, 47)) * (0.75 + 0.4 * fbm(p * 18.0 + f32(r) * 3.0));
-            let moss = smoothstep(0.35, 0.8, n.y + 0.4 * (fbm(p * 22.0) - 0.5));
-            alb = mix(alb, vec3f(0.10, 0.22, 0.06), moss * 0.85);
-            var rc = alb * (0.38 + 0.8 * max(dot(n, L), 0.0)) + aq_water(y01) * 0.12;
-            rc += vec3f(0.5, 0.7, 0.6) * caust * 0.35 * smoothstep(0.0, 0.7, n.y);
-            rc *= 0.78 + 0.22 * smoothstep(-0.55, -0.15, q.y); // contact shadow
-            col = mix(col, rc, smoothstep(px, -px, d));
+    // bubbles from an airstone in the sand
+    for (var i = 0; i < 9; i++) {
+        let fi = f32(i);
+        let ph = fract(t * (0.10 + 0.03 * h1(i, 51)) + fi / 9.0);
+        let c = vec2f(0.55 + (sin(ph * 19.0 + fi * 2.0) * 0.006 + (h1(i, 55) - 0.5) * 0.012) * (0.3 + ph), 0.06 + ph * (TANK_SURFACE - 0.06));
+        let r = 0.0028 + 0.0030 * h1(i, 53);
+        let d = length(p - c) / r;
+        if (d < 1.3) {
+            let ring = smoothstep(0.55, 0.95, d) * smoothstep(1.0 + px / r, 1.0 - px / r, d);
+            let glint = smoothstep(0.35, 0.0, length((p - c) / r - vec2f(-0.35, 0.4)));
+            col += vec3f(0.55, 0.75, 0.75) * (ring * 0.45 + glint * 0.8);
         }
     }
 
-    // plants, back row (hazy) then front row
-    for (var w = 0; w < 22; w++) {
-        let front = w >= 12;
-        let hk = h1(w, 3);
-        let bx = W * (0.02 + 0.96 * fract(hk + f32(w) * 0.618));
-        let base_y = floor_y(bx, H) - select(0.0, 0.03, front) * H;
-        let height = (0.2 + 0.45 * h1(w, 5)) * H * select(0.85, 1.05, front);
-        let width = select(0.008, 0.016, front) * H * (0.8 + 0.5 * h1(w, 6));
-        let b = blade(p, bx, base_y, height, width, t, hk * 6.28, px);
-        if (b.x <= 0.0) {
-            continue;
-        }
-        let yy = b.y;
-        let hue = h1(w, 9);
-        var pc = mix(vec3f(0.04, 0.16, 0.06), mix(vec3f(0.16, 0.40, 0.12), vec3f(0.30, 0.46, 0.10), hue), yy);
-        pc *= 0.8 + 0.3 * noise(vec2f(p.x * 80.0, p.y * 6.0));
-        pc *= 0.75 + 0.5 * shafts;                     // backlit by the shafts
-        pc += vec3f(0.5, 0.7, 0.5) * caust * 0.15 * yy;
-        if (!front) {
-            pc = mix(pc, aq_water(y01), 0.5);
-        }
-        col = mix(col, pc, b.x);
+    let f = betta_at(p, px);
+    if (f.a > 0.0) {
+        // further back it takes on some of the water's colour; ripples of light cross its back
+        let z = u.betta[3].y;
+        let up = clamp((p.y - u.betta[0].y) / u.betta[0].z * 3.0 + 0.6, 0.0, 1.0);
+        let lit = 0.94 + 0.28 * up * caustic(p * 9.0, t * 1.2);
+        let fc = mix(f.rgb * vec3f(0.95, 0.98, 0.97) * lit, water(p) * f.a, 0.05 + z * 0.17);
+        col = col * (1.0 - f.a) + fc;
     }
+    col += light.rgb;
 
-    col += shaft_c * 0.55;
+    let front = textureSampleLevel(plants_tex, pic_smp, tc + off, 0.0);
+    col = col * (1.0 - front.a) + front.rgb * (0.96 + 0.55 * light.a);
 
-    // the fish themselves are drawn at full resolution in fs_aquarium_fish; here only the glow
-    // around a blocked (red) or done (green) one, which is soft and cheap
-    let total = fish_total();
-    for (var i = 0; i < 16; i++) {
-        if (f32(i) >= total) {
-            break;
-        }
-        let fp = fish_at(i, total, W, H, t);
-        let dist = length(p - fp.c) / fp.s;
-        if (fp.st > 3.5) {
-            col += vec3f(0.9, 0.08, 0.04) * 0.3 * fp.glow * exp(-dist * 2.0);
-        } else if (fp.st > 2.5) {
-            col += vec3f(0.2, 0.9, 0.5) * 0.10 * exp(-dist * 2.4);
-        }
-    }
-
-    // bubbles from an airstone
-    let ax = W * 0.88;
-    let ay = floor_y(ax, H);
-    for (var b = 0; b < 14; b++) {
-        let fb = f32(b);
-        let ph = fract(t * (0.09 + 0.04 * h1(b, 51)) + fb / 14.0);
-        let by = ay + ph * (H * 0.96 - ay);
-        let bx2 = ax + sin(ph * 20.0 + fb) * 0.012 * H * ph + (h1(b, 55) - 0.5) * 0.01 * H;
-        let br = (0.004 + 0.006 * h1(b, 53)) * H * (0.7 + 0.6 * ph);
-        let bp = p - vec2f(bx2, by);
-        let d = length(bp);
-        if (d < br + px) {
-            let rim = smoothstep(br * 0.5, br, d);
-            let inside = smoothstep(br + px, br - px, d);
-            var bc = mix(col * 1.1, vec3f(0.8, 0.95, 1.0), rim * 0.7);
-            bc += vec3f(1.0) * smoothstep(br * 0.4, 0.0, length(bp - vec2f(-0.35, 0.4) * br)) * 0.8;
-            col = mix(col, bc, inside);
-        }
-    }
-
-    // floating motes in two depths
-    for (var m = 0; m < 2; m++) {
-        let sc = select(30.0, 55.0, m == 1);
-        let g = p * sc + vec2f(t * 0.25 * (1.0 + f32(m)), sin(t * 0.15 + f32(m)) * 1.5 - t * 0.2);
-        let cid = floor(g);
-        let sp = hash(cid + f32(m) * 31.0);
-        let off = vec2f(hash(cid + 7.0), hash(cid + 13.0)) - 0.5;
-        col += vec3f(0.55, 0.75, 0.7) * step(0.975, sp) * smoothstep(0.25, 0.0, length(fract(g) - 0.5 - off * 0.4)) * select(0.35, 0.2, m == 1);
-    }
-
-    let v = uv - 0.5;
-    col *= 1.0 - dot(v, v) * 0.9;
-    return vec4f(tonemap(col * 1.35), 1.0);
+    let v = in.uv - 0.5;
+    col *= 1.0 - dot(v, v) * 0.35;
+    // half a step of noise, so the water's gradient shows no bands
+    col += (hash(floor(in.pos.xy)) - 0.5) / 255.0;
+    return vec4f(col, 1.0);
 }
 
 // ---- valley ------------------------------------------------------------------

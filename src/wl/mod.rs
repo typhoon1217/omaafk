@@ -6,6 +6,7 @@
 //!
 //! 스크린세이버 모드면 키를 누르거나 마우스를 움직이는 순간 끝난다.
 
+mod betta;
 mod gpu;
 
 use crate::args::Args;
@@ -84,6 +85,8 @@ struct PerOutput {
     widgets: Vec<WidgetSurf>,
     /// What the current layout was computed from: monitor size and natural card sizes
     layout_key: Option<LayoutKey>,
+    /// The aquarium's betta on this screen, and when it last moved
+    betta: Option<(betta::Betta, f32)>,
 }
 
 struct App {
@@ -289,7 +292,7 @@ impl App {
                 last: None,
             });
         }
-        self.screens.push(PerOutput { output, full: Some(full), widgets, layout_key: None });
+        self.screens.push(PerOutput { output, full: Some(full), widgets, layout_key: None, betta: None });
     }
 
     fn draw_scenes(&mut self, groups: Option<&status::Groups>) {
@@ -308,9 +311,20 @@ impl App {
         let n = each.len().min(16) as f32;
         let scale = gpu.scale;
         let t = self.started.elapsed().as_secs_f32();
-        for scr in &mut self.screens {
+        let aquarium = gpu.is_aquarium();
+        let mood = betta::Mood { working: s.working as u32, blocked: s.blocked as u32 };
+        for (i, scr) in self.screens.iter_mut().enumerate() {
             let Some(full) = scr.full.as_mut().filter(|f| f.configured) else { continue };
             let Some(target) = full.target.as_mut() else { continue };
+            let aspect = full.size.0 as f32 / full.size.1.max(1) as f32;
+            let betta = if aquarium {
+                let (b, last) = scr.betta.get_or_insert_with(|| (betta::Betta::new(0x9e37_79b9 ^ i as u32), t));
+                b.update(t - *last, mood, aspect);
+                *last = t;
+                b.params()
+            } else {
+                [[0.0; 4]; 4]
+            };
             let u = gpu::Uniforms {
                 time: t,
                 intensity: if s.total() == 0 { 0.5 } else { (0.35 + 0.13 * s.working as f32).min(1.0) },
@@ -320,7 +334,7 @@ impl App {
                 res_y: (full.size.1 / scale).max(1) as f32,
                 _pad: [0.0; 2],
                 agents,
-                fish: gpu::fish_params(t, full.size.0 as f32 / full.size.1.max(1) as f32, n, &agents),
+                betta,
             };
             gpu.render(target, u);
         }

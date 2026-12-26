@@ -21,7 +21,7 @@ It replaces Omarchy's screensaver and **never locks**, so your SSH sessions and 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one Blender-rendered fish per agent; working goldfish dart, a blocked betta pulses red near the surface</td>
+<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one betta in a planted tank, brought to life from a photo; it patrols while agents work and flares at the glass when one is blocked</td>
 <td width="50%"><img src="docs/media/valley.webp" alt="GPU mountain stream"><br><b>gpu · valley</b>: a forest stream from above, one leaf per agent riding the current; a blocked one is pinned on a rock</td>
 </tr>
 <tr>
@@ -45,7 +45,7 @@ If [herdr](https://github.com/herdrdev/herdr) is installed, omaafk reads `herdr-
 | | nothing running | agents working | an agent is blocked |
 |---|---|---|---|
 | fire | calm | burns higher | coals pulse |
-| aquarium (gpu) | five fish browse | goldfish dart around | its fish hovers at the surface, pulsing red |
+| aquarium (gpu) | the betta rests by the fern | it patrols the tank, faster with more agents | it comes to the front and flares |
 | valley (gpu) | a few autumn leaves drift | green leaves race down a faster stream | its red leaf is pinned on a rock, trembling |
 | aquarium (ascii) | six lazy fish | fish dart around | its fish rises and blinks red |
 | pet | sleeps (`z Z z`) | chases a ball | barks `WOOF!` |
@@ -192,7 +192,7 @@ Measured on a Ryzen 7 5800H laptop (Vega iGPU driving a 1080p panel):
 |---|---|---|---|
 | Omarchy desktop with animated wallpaper | 25% | | the baseline omaafk replaces |
 | `gpu` fire / aurora | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
-| `gpu` aquarium / valley | 23–25% | 2–8% of one core | water at 1/2 resolution; the aquarium's fish are sprites drawn at full resolution |
+| `gpu` aquarium / valley | 11–25% | 2–10% of one core | water at 1/2 resolution; the aquarium's betta and plants are drawn at full resolution |
 | `video` (1080p HEVC) | 11% | 5% (mpv) | hardware decode on the GPU that drives the display |
 | `ascii` | | 2% | only changed cells are redrawn |
 
@@ -210,11 +210,13 @@ blender -b out/fireplace.blend -P fireplace.py -- render
 ../make-loop.sh out/frames fireplace.mp4    # crossfades the seam so it loops forever
 ```
 
-The aquarium's fish come from [`scenes/blender/fish.py`](scenes/blender/fish.py) too: four species modelled in code, a 16-frame swim cycle each, rendered with Cycles and packed into one atlas that the shader draws:
+The aquarium starts from two openly licensed photos ([credits](src/wl/aquarium/CREDITS.md)). The betta is cut out, laid on a mesh in Blender and made to swim, hover, turn and flare; the tank's plants are lifted off their background so the betta can pass behind them. The shader draws the water:
 
 ```sh
-blender -b -P scenes/blender/fish.py -- /tmp/fish
-scenes/blender/atlas.sh /tmp/fish            # writes src/wl/fish.png
+python3 scenes/blender/tank_cut.py tank.jpg /tmp/tank      # needs numpy and Pillow
+python3 scenes/blender/betta_cut.py betta.jpg /tmp/cut.png
+blender -b -P scenes/blender/betta.py -- /tmp/cut.png /tmp/betta
+scenes/blender/pack.sh /tmp/tank /tmp/betta                # writes src/wl/aquarium/*.webp
 ```
 
 ## How it works
@@ -224,8 +226,8 @@ scenes/blender/atlas.sh /tmp/fish            # writes src/wl/fish.png
 - **Widgets.** Each widget is its own layer-shell surface, so it can sit anywhere and ignores input. Cards are drawn on the CPU with tiny-skia and ab_glyph (Korean and CJK fallback through fontconfig) and are only redrawn when their content changes or a row is scrolling.
 - **ascii mode.** A crossterm renderer redraws only changed cells. The fire is a cellular heat field with per-column decay and temporal smoothing, so it flickers gently instead of crackling.
 
-The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender is used only to author the video.
+The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and the aquarium's pictures.
 
 ## License
 
-MIT
+MIT for the code. The aquarium's pictures are adapted from photos by Lerdsuwa (CC BY-SA 3.0) and Georg Pirrung (CC BY 3.0) and keep those licences: see [CREDITS.md](src/wl/aquarium/CREDITS.md).

@@ -16,85 +16,8 @@ pub struct Uniforms {
     pub _pad: [f32; 2],
     /// Per-agent state: 1 idle, 2 working, 3 done, 4 blocked (up to 16)
     pub agents: [f32; 16],
-    /// The aquarium's fish this frame, from fish_params: [x, y, length, heading], [swim phase, state, depth, kind]
-    pub fish: [[f32; 8]; 16],
-}
-
-/// scene.wgsl's hash_i: an integer lattice hash, the same bits on every GPU and here
-fn hash_i(x: i32, y: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(1597334673) ^ (y as u32).wrapping_mul(3812015801);
-    h = (h ^ (h >> 16)).wrapping_mul(2246822519);
-    h = (h ^ (h >> 13)).wrapping_mul(3266489917);
-    h ^= h >> 16;
-    (h >> 8) as f32 * (1.0 / 16777216.0)
-}
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Where the aquarium's fish are at time t, worked out once a frame instead of once a pixel:
-/// one fish per agent (its state picks the species and how it swims), at least five.
-pub fn fish_params(t: f32, aspect: f32, n: f32, agents: &[f32; 16]) -> [[f32; 8]; 16] {
-    let k = (1.0f32 / aspect.max(0.01)).max(1.0);
-    let (w, h) = (aspect * k, k);
-    let total = n.max(5.0).clamp(0.0, 16.0);
-    let mut out = [[0.0; 8]; 16];
-    for (i, slot) in out.iter_mut().enumerate().take(total as usize) {
-        let ii = i as i32;
-        let h1 = |salt: i32| hash_i(ii, salt);
-        let fi = i as f32;
-        let st = if fi < n { agents[i] } else { 0.0 };
-        let mut z = 1.0 - (fi + 0.5) / total;
-        if st > 3.5 {
-            z = z.min(0.25);
-        }
-        // 0 goldfish (working), 1 gourami (idle), 2 tetra (done), 3 betta (blocked); ambient fish any
-        let kind = if st > 3.5 {
-            3
-        } else if st > 2.5 {
-            2
-        } else if st > 1.5 {
-            0
-        } else if st > 0.5 {
-            1
-        } else {
-            (h1(37) * 4.0) as i32 % 4
-        };
-        let mut s = (0.13 + 0.06 * h1(11)) * h * (1.0 + (0.5 - 1.0) * z);
-        if kind == 2 {
-            s *= 0.65;
-        }
-        let mut speed = 0.06;
-        let mut yb = 0.32 + 0.5 * h1(13);
-        if st > 3.5 {
-            speed = 0.0;
-            yb = 0.80 + 0.06 * h1(13);
-        } else if st > 2.5 {
-            speed = 0.08;
-        } else if st > 1.5 {
-            speed = 0.17 * (0.8 + 0.4 * h1(17));
-        } else if st > 0.5 {
-            speed = 0.03;
-            yb = 0.24 + 0.1 * h1(13);
-        }
-        speed *= 1.0 + (0.6 - 1.0) * z;
-        let span = (w - 2.0 * s).max(0.1);
-        let f = (t * speed / span * 0.5 + h1(19)).rem_euclid(1.0);
-        let tri = (f * 2.0 - 1.0).abs();
-        let mut x = s + tri * span;
-        let turn = smoothstep(0.0, 0.03, f.min((f - 0.5).abs()).min(1.0 - f));
-        let mut dir = if f > 0.5 { 1.0 } else { -1.0 } * turn.max(0.12);
-        if st > 3.5 {
-            x = w * (0.2 + 0.6 * h1(21)) + (t * 0.4 + fi).sin() * 0.02 * h;
-            dir = if h1(23) > 0.5 { 1.0 } else { -1.0 };
-        }
-        let y = (yb + (t * (0.3 + speed * 3.0) + h1(29) * std::f32::consts::TAU).sin() * 0.025) * h;
-        let wig = t * (3.0 + speed * 40.0 + if st > 3.5 { 6.0 } else { 0.0 }) + h1(31) * std::f32::consts::TAU;
-        *slot = [x, y, s, dir, wig % (std::f32::consts::TAU * 1000.0), st, z, kind as f32];
-    }
-    out
+    /// The aquarium's betta this frame, from betta::Betta::params
+    pub betta: [[f32; 4]; 4],
 }
 
 pub struct Gpu {
@@ -115,61 +38,125 @@ struct Resources {
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// The blit pipeline takes the scene's bind group too (group 0) and the low texture as group 1
+    /// The blit pipeline takes the scene's bind group too (group 0) and the low texture as group 1 (aquarium)
     fish_pass: bool,
 }
 
-/// The fish atlas (premultiplied RGBA, sRGB) with its mip chain, or one clear texel
-fn sprite_texture(device: &wgpu::Device, queue: &wgpu::Queue, fish: bool) -> wgpu::Texture {
-    let pm = fish.then(|| tiny_skia::Pixmap::decode_png(include_bytes!("fish.png")).ok()).flatten();
-    let (w, h, mut data) = match &pm {
-        Some(p) => (p.width(), p.height(), p.data().to_vec()),
-        None => (1, 1, vec![0u8; 4]),
+/// A WebP image as RGBA8, premultiplied when it has alpha
+fn webp(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let (w, h) = d.dimensions();
+    let mut buf = vec![0u8; d.output_buffer_size()?];
+    d.read_image(&mut buf).ok()?;
+    let rgba = if d.has_alpha() {
+        for px in buf.chunks_exact_mut(4) {
+            let a = px[3] as u32;
+            for c in &mut px[..3] {
+                *c = ((*c as u32 * a + 127) / 255) as u8;
+            }
+        }
+        buf
+    } else {
+        buf.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect()
     };
-    let levels = if pm.is_some() { 6 } else { 1 };
+    Some((w, h, rgba))
+}
+
+/// A 2D texture (array) with a box-filtered mip chain; `layers` holds each layer's RGBA8.
+/// Rgba8Unorm, not sRGB: the scene shaders blend in display space.
+fn texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    w: u32,
+    h: u32,
+    layers: &[Vec<u8>],
+) -> wgpu::Texture {
+    let levels = if w * h > 1 { (w.min(h) as f32).log2() as u32 - 3 } else { 1 }.max(1);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sprites"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        label: Some(label),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: layers.len() as u32 },
         mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let (mut lw, mut lh) = (w, h);
-    for level in 0..levels {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &tex,
-                mip_level: level,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lw * 4), rows_per_image: Some(lh) },
-            wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
-        );
-        if level + 1 < levels {
-            // a 2x2 box filter for the next level
-            let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
-            let mut next = vec![0u8; (nw * nh * 4) as usize];
-            for y in 0..nh {
-                for x in 0..nw {
-                    for c in 0..4 {
-                        let at =
-                            |xx: u32, yy: u32| data[((yy.min(lh - 1) * lw + xx.min(lw - 1)) * 4 + c) as usize] as u32;
-                        let s =
-                            at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
-                        next[((y * nw + x) * 4 + c) as usize] = ((s + 2) / 4) as u8;
+    for (layer, data) in layers.iter().enumerate() {
+        let mut data = data.clone();
+        let (mut lw, mut lh) = (w, h);
+        for level in 0..levels {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: level,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lw * 4), rows_per_image: Some(lh) },
+                wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+            );
+            if level + 1 < levels {
+                let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
+                let mut next = vec![0u8; (nw * nh * 4) as usize];
+                for y in 0..nh {
+                    for x in 0..nw {
+                        for c in 0..4 {
+                            let at = |xx: u32, yy: u32| {
+                                data[((yy.min(lh - 1) * lw + xx.min(lw - 1)) * 4 + c) as usize] as u32
+                            };
+                            let s = at(2 * x, 2 * y)
+                                + at(2 * x + 1, 2 * y)
+                                + at(2 * x, 2 * y + 1)
+                                + at(2 * x + 1, 2 * y + 1);
+                            next[((y * nw + x) * 4 + c) as usize] = ((s + 2) / 4) as u8;
+                        }
                     }
                 }
+                data = next;
+                (lw, lh) = (nw, nh);
             }
-            data = next;
-            (lw, lh) = (nw, nh);
         }
     }
     tex
+}
+
+/// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the betta's clips as layers
+/// of one array, then the tank's plants and the shader's masks.
+/// Other scenes get one clear texel for each.
+fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [wgpu::TextureView; 3] {
+    let blank = || (1, 1, vec![0u8; 4]);
+    let load = |b: &[u8]| if on { webp(b).unwrap_or_else(blank) } else { blank() };
+    let (bw, bh, atlas) = load(include_bytes!("aquarium/betta.webp"));
+    // 8 frames a row
+    let fs = if on { bw / 8 } else { 1 };
+    let n = if on { (bw / fs) * (bh / fs) } else { 1 };
+    let frames: Vec<Vec<u8>> = (0..n)
+        .map(|i| {
+            let (cx, cy) = ((i % 8) * fs, (i / 8) * fs);
+            let mut f = Vec::with_capacity((fs * fs * 4) as usize);
+            for y in 0..fs {
+                let at = (((cy + y) * bw + cx) * 4) as usize;
+                f.extend_from_slice(&atlas[at..at + (fs * 4) as usize]);
+            }
+            f
+        })
+        .collect();
+    let betta = texture(device, queue, "betta", fs, fs, &frames);
+    let array = betta.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let flat = |label: &str, b: &[u8]| {
+        let (w, h, d) = load(b);
+        texture(device, queue, label, w, h, &[d]).create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            ..Default::default()
+        })
+    };
+    [array, flat("plants", include_bytes!("aquarium/front.webp")), flat("masks", include_bytes!("aquarium/aux.webp"))]
 }
 
 /// 출력(모니터) 하나의 화면
@@ -183,7 +170,7 @@ impl Gpu {
     pub fn new(scene: &str, scale: u32) -> Self {
         let instance =
             wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
-        // Scenes with fine detail (fish, leaves) cap the render divisor so they stay sharp
+        // Scenes with fine detail (leaves, the aquarium's caustics) cap the render divisor so they stay sharp
         let (scene_entry, max_scale) = match scene {
             "aurora" => ("fs_aurora", 8),
             "aquarium" => ("fs_aquarium", 2),
@@ -233,6 +220,10 @@ impl Gpu {
         Some(Target { surface, config: None, low: None })
     }
 
+    pub fn is_aquarium(&self) -> bool {
+        self.scene_entry == "fs_aquarium"
+    }
+
     pub fn adapter_name(&self) -> String {
         self.adapter.as_ref().map(|a| a.get_info().name).unwrap_or_default()
     }
@@ -256,6 +247,16 @@ impl Gpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let tex_entry = |binding, view_dimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension,
+                multisampled: false,
+            },
+            count: None,
+        };
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene"),
             entries: &[
@@ -269,27 +270,19 @@ impl Gpu {
                     },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                tex_entry(1, wgpu::TextureViewDimension::D2Array),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                tex_entry(3, wgpu::TextureViewDimension::D2),
+                tex_entry(4, wgpu::TextureViewDimension::D2),
             ],
         });
-        // the aquarium's fish, rendered in Blender (scenes/blender/fish.py); other scenes get a blank texel
-        let sprites = sprite_texture(device, self.queue.as_ref().unwrap(), self.scene_entry == "fs_aquarium");
-        let sprite_view = sprites.create_view(&Default::default());
+        let aquarium = self.scene_entry == "fs_aquarium";
+        let [betta_view, plants_view, masks_view] = aquarium_textures(device, self.queue.as_ref().unwrap(), aquarium);
         let sprite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -303,8 +296,10 @@ impl Gpu {
             layout: &scene_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sprite_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&betta_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sprite_sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&plants_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&masks_view) },
             ],
         });
         let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -362,10 +357,11 @@ impl Gpu {
                 })
             };
         let scene_pipeline = pipeline(&scene_mod, self.scene_entry, &[&scene_layout], format);
-        // the aquarium's blit also draws its fish, at full resolution
-        let fish_pass = self.scene_entry == "fs_aquarium";
+        // the aquarium's blit draws the tank, the betta and the front plants at full resolution
+        // over the light (caustics, shafts) worked out at low resolution
+        let fish_pass = aquarium;
         let blit_pipeline = if fish_pass {
-            pipeline(&scene_mod, "fs_aquarium_fish", &[&scene_layout, &blit_layout], format)
+            pipeline(&scene_mod, "fs_aquarium_comp", &[&scene_layout, &blit_layout], format)
         } else {
             pipeline(&blit_mod, "fs_blit", &[&blit_layout], format)
         };
