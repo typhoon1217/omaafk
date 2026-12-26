@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs the aquarium pictures (tank.py, cut.py) into src/wl/aquarium/ (needs ImageMagick with WebP):
+# Packs the aquarium pictures (tank.py, fish.py, cut.py) into src/wl/aquarium/ (needs ImageMagick with WebP):
 #   scenes/blender/pack.sh TANK_DIR FISH_PNG FIN_PNG
 set -eu
 tank=$1 fish=$2 fin=$3

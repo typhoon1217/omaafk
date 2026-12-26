@@ -2,9 +2,9 @@
 // picture of its own, which scene.wgsl then sets in the tank and mirrors in the surface.
 
 const K: f32 = 0.6394;
-const SNOUT_X: f32 = 1325.5;
-const TAIL_X: f32 = 549.9;
-const AXIS_Y: f32 = 524.3;
+const SNOUT_X: f32 = 1335.7;
+const TAIL_X: f32 = 562.7;
+const AXIS_Y: f32 = 530.7;
 const UNIT: f32 = 1400.0; // mesh lengths to one of betta.rs's body units
 const NODES: i32 = 24;
 
@@ -74,13 +74,13 @@ fn body_at(x0: f32, y0: f32, fin: f32, thick: f32, side: f32) -> vec3f {
 
     // the jaw drops, the lips push out a little
     let q = vec2f(x0, y0) / K;
-    let jaw = smoothstep(1965.0, 2050.0, q.x) * smoothstep(822.0, 850.0, q.y);
-    let lip = smoothstep(2000.0, 2060.0, q.x);
+    let jaw = smoothstep(1985.0, 2065.0, q.x) * smoothstep(846.0, 872.0, q.y);
+    let lip = smoothstep(2016.0, 2076.0, q.x);
     y += mouth * (jaw * 11.0 - lip * (1.0 - jaw) * 3.0);
     x += mouth * lip * 4.0;
     // the gill covers lift, the throat swells
-    let cover = bump(vec2f(x0, y0), vec2f(1735.0, 860.0), vec2f(85.0, 120.0));
-    let throat = bump(vec2f(x0, y0), vec2f(1810.0, 985.0), vec2f(110.0, 50.0));
+    let cover = bump(vec2f(x0, y0), vec2f(1752.0, 870.0), vec2f(85.0, 120.0));
+    let throat = bump(vec2f(x0, y0), vec2f(1830.0, 1000.0), vec2f(110.0, 50.0));
     x -= gill * cover * 3.5;
     y += gill * throat * 7.0;
 
@@ -115,8 +115,8 @@ fn fin_at(r: f32, w0: f32, far: f32, side: f32) -> vec3f {
     let w = w0 * f.w * (1.0 - 0.18 * (1.0 - far));
     let twist = f.y * far;
     let ripple = 6.0 * pow(far, 1.5) * sin(0.085 * w0 + f.z - 1.2);
-    let x = 1672.0 * K - r * cos(open) * 0.978 - w * 0.125;
-    let y = 905.0 * K + w * cos(twist) + r * 0.208;
+    let x = 1695.0 * K - r * cos(open) * 0.978 - w * 0.125;
+    let y = 930.0 * K + w * cos(twist) + r * 0.208;
     // folding in, it lies along the flank instead of going through it
     let off = r * sin(open) + w * sin(twist) * 0.8 + ripple;
     let z = side * (52.0 + max(off, 30.0 * smoothstep(0.0, 0.3, far)));
@@ -159,24 +159,24 @@ fn shade(in: V) -> vec4f {
         c = textureSample(fin_tex, smp, uv) * vec4f(1.15, 1.02, 0.82, 1.0) * 0.52;
     } else {
         // the eyeball turns in its socket: the iris slides, the rim stays
-        let d = px - vec2f(1911.0, 828.0);
+        let d = px - vec2f(1940.0, 853.0);
         let r = length(d);
         let gaze = select(pose.eyes.zw, pose.eyes.xy, in.kind.x < 0.0);
-        uv -= gaze * 17.0 * smoothstep(50.0, 27.0, r) / vec2f(2304.0, 1728.0);
+        uv -= gaze * 17.0 * smoothstep(52.0, 38.0, r) / vec2f(2304.0, 1728.0);
         c = textureSample(skin_tex, smp, uv);
         // a black eye: the iris barely shows round the pupil, and the light on it tells where it looks
         let ir = length(d - gaze * 17.0);
-        let ball = smoothstep(38.0, 30.0, r);
-        let iris = smoothstep(14.0, 19.0, ir) * smoothstep(33.0, 25.0, ir);
+        let ball = smoothstep(48.0, 42.0, r);
+        let iris = smoothstep(21.0, 27.0, ir) * smoothstep(44.0, 36.0, ir);
         let grey = dot(c.rgb, vec3f(0.3, 0.6, 0.1));
         c = vec4f(mix(c.rgb, vec3f(0.55, 0.60, 0.68) * grey * (0.30 + 0.35 * iris), ball), c.a);
         let g = d - vec2f(9.0, -17.0) - gaze * 7.0;
         glint = 0.85 * smoothstep(7.5, 3.0, length(g)) + 0.25 * smoothstep(5.0, 1.5, length(d - vec2f(-12.0, 15.0)));
         // a dark gap opens behind the gill cover, and between the lips
-        let w = (px - vec2f(1800.0, 850.0)) / vec2f(118.0, 150.0);
+        let w = (px - vec2f(1835.0, 872.0)) / vec2f(118.0, 118.0);
         let behind = smoothstep(0.10, 0.0, abs(length(w) - 1.0)) * smoothstep(0.1, -0.4, w.x);
-        let m0 = vec2f(1985.0, 882.0);
-        let m1 = vec2f(2070.0, 832.0);
+        let m0 = vec2f(2032.0, 902.0);
+        let m1 = vec2f(2080.0, 849.0);
         let t = clamp(dot(px - m0, m1 - m0) / dot(m1 - m0, m1 - m0), 0.0, 1.0);
         let lips = smoothstep(11.0, 3.0, length(px - mix(m0, m1, t)));
         dark = (1.0 - 0.65 * behind * pose.life.x) * (1.0 - 0.8 * lips * pose.life.y);

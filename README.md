@@ -214,7 +214,7 @@ The aquarium's betta, plants and empty tank are pictures generated with Google G
 
 ```sh
 python3 scenes/blender/tank.py PICTURES /tmp/tank          # needs numpy and Pillow
-python3 scenes/blender/cut.py PICTURES/betta_nopec.png /tmp/fish.png
+python3 scenes/blender/fish.py PICTURES/mybetta_asset.png PICTURES/mybetta_aged.png /tmp/fish.png
 python3 scenes/blender/cut.py PICTURES/pec.png /tmp/pec.png
 scenes/blender/pack.sh /tmp/tank /tmp/fish.png /tmp/pec.png   # writes src/wl/aquarium/*.webp
 ```
