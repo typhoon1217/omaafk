@@ -10,8 +10,12 @@ struct U {
     _p0: f32,
     _p1: f32,
     agents: array<vec4f, 4>, // 에이전트마다 1 idle, 2 working, 3 done, 4 blocked
+    // the aquarium's fish, from gpu.rs fish_params: (x, y, length, heading), (phase, state, depth, kind)
+    fish: array<vec4f, 32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var sprites: texture_2d<f32>;
+@group(0) @binding(2) var sprite_smp: sampler;
 
 struct VOut {
     @builtin(position) pos: vec4f,
@@ -277,138 +281,46 @@ fn aq_water(y: f32) -> vec3f {
 }
 
 struct Fish {
-    top: vec3f,
-    belly: vec3f,
-    fin: vec3f,
-    mark: vec3f,
     kind: i32, // 0 goldfish, 1 gourami, 2 tetra, 3 betta
 };
 
-fn species(st: f32, h: f32) -> Fish {
-    var f: Fish;
-    var kind = i32(h * 4.0) % 4; // ambient fish: any kind
-    if (st > 3.5) { kind = 3; } else if (st > 2.5) { kind = 2; } else if (st > 1.5) { kind = 0; } else if (st > 0.5) { kind = 1; }
-    f.kind = kind;
-    if (kind == 0) {
-        f.top = vec3f(0.95, 0.30, 0.03); f.belly = vec3f(1.0, 0.78, 0.45); f.fin = vec3f(1.0, 0.45, 0.12); f.mark = vec3f(1.0, 0.95, 0.85);
-    } else if (kind == 1) {
-        f.top = vec3f(0.36, 0.44, 0.55); f.belly = vec3f(0.85, 0.86, 0.84); f.fin = vec3f(0.55, 0.62, 0.72); f.mark = vec3f(0.18, 0.22, 0.3);
-    } else if (kind == 2) {
-        f.top = vec3f(0.05, 0.35, 0.22); f.belly = vec3f(0.75, 0.9, 0.7); f.fin = vec3f(0.5, 0.9, 0.6); f.mark = vec3f(0.3, 1.0, 0.6);
-    } else {
-        f.top = vec3f(0.55, 0.03, 0.05); f.belly = vec3f(0.9, 0.25, 0.18); f.fin = vec3f(0.85, 0.06, 0.08); f.mark = vec3f(0.2, 0.25, 0.9);
-    }
-    return f;
-}
-
-/// Body half-height along the fish, u = 0 at the nose .. 1 at the tail root.
-fn fish_h(u: f32, bh: f32) -> f32 {
-    let uu = clamp(u, 0.0, 1.0);
-    return max(bh * 2.35 * sqrt(uu) * pow(1.0 - uu, 0.8), bh * 0.2 * smoothstep(0.6, 0.9, uu));
+/// One frame of a species' swim cycle from the Blender-rendered atlas (premultiplied).
+/// q: x -1..1 tail to head, y -0.5..0.5; 8 columns, two rows of 8 frames per species.
+fn sprite_frame(q: vec2f, kind: i32, f: i32, lod: f32) -> vec4f {
+    let col = f32(f % 8);
+    let row = f32(kind * 2 + f / 8);
+    let inset = 1.0 / 256.0;
+    let lq = clamp(vec2f((q.x + 1.0) * 0.5, 0.5 - q.y), vec2f(inset), vec2f(1.0 - inset));
+    let uv = vec2f((col + lq.x) / 8.0, (row + lq.y) / 8.0);
+    return textureSampleLevel(sprites, sprite_smp, uv, lod);
 }
 
 /// One fish, length s, centre c, heading by sign(dir), |dir| < 1 squashes it while it turns.
+/// wig is the swim phase: one tail beat per 2π.
 fn draw_fish(p: vec2f, c: vec2f, s: f32, dir: f32, wig: f32, f: Fish, px0: f32, t: f32, glow: f32) -> vec4f {
     var q = (p - c) / s;
-    if (abs(q.x) > 1.0 || abs(q.y) > 0.62) {
+    if (abs(q.x) > 1.0 || abs(q.y) > 0.5) {
         return vec4f(0.0);
     }
     q.x = q.x / dir;
-    let px = px0 / s;
-    var bh = 0.19;          // body depth
-    var fin_l = 1.0;        // fin size
-    if (f.kind == 1) { bh = 0.25; fin_l = 1.1; }
-    if (f.kind == 2) { bh = 0.15; fin_l = 0.7; }
-    if (f.kind == 3) { bh = 0.17; fin_l = 2.0; }
-    // the spine bends: the tail swings most
-    let u = 0.5 - q.x;
-    let bend = sin(wig - u * 3.2) * 0.05 * u * u;
-    let dy = q.y - bend - 0.012 * sin(u * 3.14);
-    let h = fish_h(u, bh);
-
-    var col = vec3f(0.0);
-    var a = 0.0;
-
-    // fins first, the body goes over them
-    let flap = 0.6 + 0.4 * abs(sin(wig));
-    // tail
-    let ut = u - 0.95;
-    if (ut > 0.0) {
-        let len = 0.32 * fin_l * (0.92 + 0.08 * sin(wig * 0.5));
-        let spread = ut * (0.75 + 0.25 * fin_l) * flap;
-        let fork = select(0.0, ut * 0.55 * flap, f.kind != 3 && ut > len * 0.45);
-        let dtail = max(max(abs(dy) - spread - 0.02, fork - abs(dy)), ut - len - 0.04 * cos(dy * 9.0));
-        let ta = smoothstep(px, -px, dtail);
-        let rays = 0.88 + 0.12 * sin(atan2(dy, ut + 0.05) * 30.0);
-        col = mix(col, f.fin * rays * (0.7 + 0.4 * (1.0 - ut / len)), ta);
-        a = max(a, ta * (0.75 - 0.35 * ut / len));
+    if (abs(q.x) > 1.0) {
+        return vec4f(0.0);
     }
-    // dorsal fin
-    let ud = (u - 0.28) / (0.42 * min(fin_l, 1.4));
-    if (ud > 0.0 && ud < 1.0 && dy > 0.0) {
-        let fh = h + bh * (0.35 + 0.3 * fin_l) * sin(3.14159 * pow(ud, 0.7)) * (1.0 - 0.15 * sin(wig + ud * 3.0)) * (1.0 - 0.6 * ud * ud);
-        let fa = smoothstep(px, -px, dy - fh);
-        let rays = 0.9 + 0.1 * sin(ud * 30.0);
-        col = mix(col, f.fin * rays * 0.85, fa * (1.0 - a));
-        a = max(a, fa * 0.65);
+    // 128 texels per fish unit; a squashed (turning) fish needs a coarser level
+    let lod = max(log2(128.0 * px0 / (s * abs(dir))), 0.0);
+    let fr = fract(wig / 6.2831853) * 16.0;
+    let i0 = i32(floor(fr)) % 16;
+    let i1 = (i0 + 1) % 16;
+    let a = sprite_frame(q, f.kind, i0, lod);
+    let b = sprite_frame(q, f.kind, i1, lod);
+    var px = mix(a, b, fract(fr));
+    if (px.a <= 0.002) {
+        return vec4f(0.0);
     }
-    // anal fin
-    let ua = (u - 0.55) / (0.33 * min(fin_l, 1.6));
-    if (ua > 0.0 && ua < 1.0 && dy < 0.0) {
-        let fh = h + bh * (0.2 + 0.35 * fin_l) * sin(3.14159 * ua);
-        let fa = smoothstep(px, -px, -dy - fh);
-        col = mix(col, f.fin * (0.8 + 0.2 * sin(ua * 36.0)) * 0.8, fa * (1.0 - a));
-        a = max(a, fa * 0.6);
-    }
-
-    // body
-    let dbody = max(abs(dy) - h, max(-u, u - 1.02));
-    let ba = smoothstep(px, -px, dbody);
-    if (ba > 0.0) {
-        let ny = clamp(dy / max(h, 0.001), -1.0, 1.0);
-        let nz = sqrt(max(1.0 - ny * ny, 0.0));
-        var alb = mix(f.belly, f.top, smoothstep(-0.55, 0.65, ny));
-        // markings
-        if (f.kind == 0) {
-            alb = mix(alb, f.mark, smoothstep(0.55, 0.7, noise(vec2f(u * 6.0, ny * 2.0) + c * 3.0)) * 0.8);
-        } else if (f.kind == 1) {
-            alb = mix(alb, f.mark, smoothstep(0.6, 0.9, sin(u * 22.0)) * 0.25 * nz);
-            alb = mix(alb, vec3f(0.9, 0.5, 0.3), smoothstep(0.2, 0.7, -ny) * 0.25);
-        } else if (f.kind == 2) {
-            let band = smoothstep(0.08, 0.0, abs(ny - 0.18)) * smoothstep(0.08, 0.2, u) * smoothstep(0.98, 0.7, u);
-            alb = mix(alb, f.mark * (1.4 + glow), band);
-        } else {
-            alb = mix(alb, f.mark, smoothstep(0.5, 0.9, noise(vec2f(u * 9.0, ny * 3.0) + 7.0)) * 0.4);
-        }
-        // scales catch the light in rows
-        let sc = sin(u * 70.0 + sin(ny * 6.0) * 2.0) * sin(ny * 22.0 + u * 30.0);
-        let L = normalize(vec3f(0.15, 0.85, 0.5));
-        let n = vec3f(-0.15 * smoothstep(0.3, 0.0, u), ny, nz);
-        let diff = max(dot(n, L), 0.0);
-        let spec = pow(max(dot(reflect(-L, n), vec3f(0.0, 0.0, 1.0)), 0.0), 14.0) * (0.35 + 0.25 * sc);
-        var bc = alb * (0.28 + 0.9 * diff) + vec3f(0.85, 0.95, 1.0) * spec * 0.55;
-        bc += vec3f(0.1, 0.35, 0.4) * pow(1.0 - nz, 3.0) * 0.5; // rim light from the water
-        bc += vec3f(0.7, 0.9, 0.8) * caustic(p * 6.0, t) * smoothstep(0.0, 0.8, ny) * 0.25;
-        // gill line
-        let gx = u - 0.24 - 0.04 * ny * ny;
-        bc *= 1.0 - 0.35 * smoothstep(0.012, 0.0, abs(gx)) * step(abs(ny), 0.75);
-        // eye
-        let ep = vec2f(u - 0.1, dy - h * 0.2) / bh;
-        let de = length(ep);
-        let epx = px / bh;
-        bc = mix(bc, mix(alb, vec3f(0.75, 0.62, 0.35), 0.6), smoothstep(0.17 + epx, 0.17 - epx, de));
-        bc = mix(bc, vec3f(0.01), smoothstep(0.12 + epx, 0.12 - epx, de));
-        bc = mix(bc, vec3f(1.0), smoothstep(0.045, 0.015, length(ep - vec2f(-0.04, 0.05))) * 0.9);
-        col = mix(col, bc, ba);
-        a = max(a, ba);
-    }
-    // pectoral fin, over the body, fluttering
-    let pp = vec2f(u - 0.33, dy + bh * 0.25);
-    let pr = rot(0.5 + 0.35 * sin(wig * 1.7)) * pp;
-    let dp = length(pr / vec2f(0.13 * min(fin_l, 1.3), 0.045)) - 1.0;
-    let pa = smoothstep(px * 8.0, -px * 8.0, dp) * 0.45;
-    col = mix(col, f.fin * 1.1, pa);
-    return vec4f(col, a);
+    var rgb = px.rgb / px.a;
+    // light from the surface ripples over its back
+    rgb += vec3f(0.7, 0.9, 0.8) * caustic(p * 6.0, t) * smoothstep(-0.1, 0.3, q.y) * 0.18;
+    return vec4f(rgb, px.a);
 }
 
 fn blade(p: vec2f, bx: f32, base_y: f32, height: f32, width: f32, t: f32, ph: f32, px: f32) -> vec2f {
@@ -422,6 +334,76 @@ fn blade(p: vec2f, bx: f32, base_y: f32, height: f32, width: f32, t: f32, ph: f3
     let w = width * (1.0 - 0.8 * yy * yy) * (0.85 + 0.3 * sin(yy * 9.0 + ph));
     let cov = smoothstep(w + px, w - px, abs(dx)) * smoothstep(1.0, 0.94, yy);
     return vec2f(cov, yy);
+}
+
+fn fish_total() -> f32 {
+    return clamp(max(u.n, 5.0), 0.0, 16.0);
+}
+
+/// Where fish i is now: one per agent (its state picks the species and how it swims), at least five.
+struct FishP {
+    c: vec2f,
+    s: f32,
+    dir: f32,
+    wig: f32,
+    st: f32,
+    z: f32,
+    glow: f32,
+    fish: Fish,
+};
+
+fn fish_at(i: i32, total: f32, W: f32, H: f32, t: f32) -> FishP {
+    let a = u.fish[i * 2];
+    let b = u.fish[i * 2 + 1];
+    var o: FishP;
+    o.c = a.xy;
+    o.s = a.z;
+    o.dir = a.w;
+    o.wig = b.x;
+    o.st = b.y;
+    o.z = b.z;
+    o.fish.kind = i32(b.w);
+    o.glow = 0.0;
+    if (o.st > 3.5) { o.glow = 0.5 + 0.5 * sin(t * 2.6); } else if (o.st > 2.5) { o.glow = 0.6; }
+    return o;
+}
+
+@group(1) @binding(0) var low_tex: texture_2d<f32>;
+@group(1) @binding(1) var low_smp: sampler;
+
+/// The aquarium's second pass, at screen resolution: the half-resolution water and plants,
+/// then the fish over them, sharp.
+@fragment
+fn fs_aquarium_fish(in: VOut) -> @location(0) vec4f {
+    let bg = textureSample(low_tex, low_smp, vec2f(in.uv.x, 1.0 - in.uv.y)).rgb;
+    let uv = in.uv;
+    let k = max(1.0, 1.0 / u.aspect);
+    let p = vec2f(uv.x * u.aspect, uv.y) * k;
+    let W = u.aspect * k;
+    let H = k;
+    let t = u.time;
+    let px = abs(dpdx(p.x)) + 1e-6;
+    let v = uv - 0.5;
+    let vig = 1.0 - dot(v, v) * 0.9;
+    var out = bg;
+    let total = fish_total();
+    for (var i = 0; i < 16; i++) {
+        if (f32(i) >= total) {
+            break;
+        }
+        let fp = fish_at(i, total, W, H, t);
+        if (abs(p.x - fp.c.x) > fp.s || abs(p.y - fp.c.y) > fp.s * 0.5) {
+            continue;
+        }
+        let fsh = draw_fish(p, fp.c, fp.s, fp.dir, fp.wig, fp.fish, px * (1.0 + 1.5 * fp.z), t, fp.glow);
+        if (fsh.a > 0.0) {
+            var fc = fsh.rgb;
+            if (fp.st > 3.5) { fc *= 0.8 + 0.5 * fp.glow; }
+            fc = mix(fc, aq_water(fp.c.y / H) * 1.1, fp.z * 0.6);   // distance haze
+            out = mix(out, tonemap(fc * 1.35 * vig), fsh.a);
+        }
+    }
+    return vec4f(out, 1.0);
 }
 
 @fragment
@@ -518,55 +500,19 @@ fn fs_aquarium(in: VOut) -> @location(0) vec4f {
 
     col += shaft_c * 0.55;
 
-    // fish, far ones first
-    let total = clamp(max(u.n, 5.0), 0.0, 16.0);
+    // the fish themselves are drawn at full resolution in fs_aquarium_fish; here only the glow
+    // around a blocked (red) or done (green) one, which is soft and cheap
+    let total = fish_total();
     for (var i = 0; i < 16; i++) {
-        let fi = f32(i);
-        if (fi >= total) {
+        if (f32(i) >= total) {
             break;
         }
-        let st = select(0.0, agent(i), fi < u.n);
-        var z = 1.0 - (fi + 0.5) / total;              // 1 far .. 0 near
-        if (st > 3.5) { z = min(z, 0.25); }
-        let fish = species(st, h1(i, 37));
-        var s = (0.10 + 0.05 * h1(i, 11)) * H * mix(1.0, 0.5, z);
-        if (fish.kind == 2) { s *= 0.65; }
-        var speed = 0.06;
-        var yb = 0.32 + 0.5 * h1(i, 13);
-        if (st > 3.5) { speed = 0.0; yb = 0.80 + 0.06 * h1(i, 13); }
-        else if (st > 2.5) { speed = 0.08; }
-        else if (st > 1.5) { speed = 0.17 * (0.8 + 0.4 * h1(i, 17)); }
-        else if (st > 0.5) { speed = 0.03; yb = 0.24 + 0.1 * h1(i, 13); }
-        speed *= mix(1.0, 0.6, z);
-        let span = max(W - 2.0 * s, 0.1);
-        let f = fract(t * speed / span * 0.5 + h1(i, 19));
-        let tri = abs(f * 2.0 - 1.0);
-        var x = s + tri * span;
-        let turn = smoothstep(0.0, 0.03, min(min(f, abs(f - 0.5)), 1.0 - f));
-        var dir = select(-1.0, 1.0, f > 0.5) * max(turn, 0.12);
-        if (st > 3.5) {
-            x = W * (0.2 + 0.6 * h1(i, 21)) + sin(t * 0.4 + fi) * 0.02 * H;
-            dir = select(-1.0, 1.0, h1(i, 23) > 0.5);
-        }
-        let y = (yb + sin(t * (0.3 + speed * 3.0) + h1(i, 29) * 6.28) * 0.025) * H;
-        let wig = t * (3.0 + speed * 40.0 + select(0.0, 6.0, st > 3.5)) + h1(i, 31) * 6.28;
-        let c = vec2f(x, y);
-        let dist = length(p - c) / s;
-        var glow = 0.0;
-        if (st > 3.5) {
-            let pulse = 0.5 + 0.5 * sin(t * 2.6);
-            col += vec3f(0.9, 0.08, 0.04) * 0.3 * pulse * exp(-dist * 2.0);
-            glow = pulse;
-        } else if (st > 2.5) {
+        let fp = fish_at(i, total, W, H, t);
+        let dist = length(p - fp.c) / fp.s;
+        if (fp.st > 3.5) {
+            col += vec3f(0.9, 0.08, 0.04) * 0.3 * fp.glow * exp(-dist * 2.0);
+        } else if (fp.st > 2.5) {
             col += vec3f(0.2, 0.9, 0.5) * 0.10 * exp(-dist * 2.4);
-            glow = 0.6;
-        }
-        let fsh = draw_fish(p, c, s, dir, wig, fish, px * (1.0 + 1.5 * z), t, glow);
-        if (fsh.a > 0.0) {
-            var fc = fsh.rgb;
-            if (st > 3.5) { fc *= 0.8 + 0.5 * glow; }
-            fc = mix(fc, aq_water(y01) * 1.1, z * 0.6);   // distance haze
-            col = mix(col, fc, fsh.a);
         }
     }
 

@@ -21,7 +21,7 @@ It replaces Omarchy's screensaver and **never locks**, so your SSH sessions and 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one fish per agent; working fish dart, a blocked one pulses red near the surface</td>
+<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one Blender-rendered fish per agent; working goldfish dart, a blocked betta pulses red near the surface</td>
 <td width="50%"><img src="docs/media/valley.webp" alt="GPU mountain stream"><br><b>gpu · valley</b>: a forest stream from above, one leaf per agent riding the current; a blocked one is pinned on a rock</td>
 </tr>
 <tr>
@@ -192,7 +192,7 @@ Measured on a Ryzen 7 5800H laptop (Vega iGPU driving a 1080p panel):
 |---|---|---|---|
 | Omarchy desktop with animated wallpaper | 25% | | the baseline omaafk replaces |
 | `gpu` fire / aurora | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
-| `gpu` aquarium / valley | 25–30% | 8% of one core | 1/2 resolution, so fish and leaves stay sharp |
+| `gpu` aquarium / valley | 23–25% | 2–8% of one core | water at 1/2 resolution; the aquarium's fish are sprites drawn at full resolution |
 | `video` (1080p HEVC) | 11% | 5% (mpv) | hardware decode on the GPU that drives the display |
 | `ascii` | | 2% | only changed cells are redrawn |
 
@@ -208,6 +208,13 @@ blender -b -P fireplace.py -- build out
 blender -b out/fireplace.blend -P fireplace.py -- bake
 blender -b out/fireplace.blend -P fireplace.py -- render
 ../make-loop.sh out/frames fireplace.mp4    # crossfades the seam so it loops forever
+```
+
+The aquarium's fish come from [`scenes/blender/fish.py`](scenes/blender/fish.py) too: four species modelled in code, a 16-frame swim cycle each, rendered with Cycles and packed into one atlas that the shader draws:
+
+```sh
+blender -b -P scenes/blender/fish.py -- /tmp/fish
+scenes/blender/atlas.sh /tmp/fish            # writes src/wl/fish.png
 ```
 
 ## How it works

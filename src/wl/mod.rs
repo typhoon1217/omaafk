@@ -320,6 +320,7 @@ impl App {
                 res_y: (full.size.1 / scale).max(1) as f32,
                 _pad: [0.0; 2],
                 agents,
+                fish: gpu::fish_params(t, full.size.0 as f32 / full.size.1.max(1) as f32, n, &agents),
             };
             gpu.render(target, u);
         }
