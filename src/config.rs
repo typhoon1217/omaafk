@@ -12,6 +12,9 @@ mode = "gpu"
 gpu_scene = "fire"      # fire, aurora, aquarium, valley
 ascii_scene = "fire"    # fire, aquarium, pet
 
+# Outside the GPU aquarium's window: "auto" follows the date, or winter, spring, summer, autumn
+season = "auto"
+
 # Looping video for mode = "video" (H.264/HEVC, ideally a seamless loop).
 # Empty = the Blender fireplace from `omaafk fetch`.
 video_file = ""
@@ -36,6 +39,7 @@ pub struct Config {
     pub mode: String,
     pub gpu_scene: String,
     pub ascii_scene: String,
+    pub season: String,
     pub video_file: String,
     pub status: bool,
     pub gpu_fps: u32,
@@ -49,6 +53,7 @@ impl Default for Config {
             mode: "gpu".into(),
             gpu_scene: "fire".into(),
             ascii_scene: "fire".into(),
+            season: "auto".into(),
             video_file: String::new(),
             status: true,
             gpu_fps: 30,

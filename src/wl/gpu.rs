@@ -13,11 +13,13 @@ pub struct Uniforms {
     pub n: f32,
     /// Height of the low-resolution scene texture in pixels (for anti-aliasing)
     pub res_y: f32,
-    pub _pad: [f32; 2],
+    /// Outside the aquarium's window: 0 winter .. 3 autumn
+    pub season: f32,
+    pub _pad: f32,
     /// Per-agent state: 1 idle, 2 working, 3 done, 4 blocked (up to 16)
     pub agents: [f32; 16],
     /// The aquarium's betta this frame, from betta::Betta::params
-    pub betta: [[f32; 4]; 4],
+    pub betta: [[f32; 4]; 2],
 }
 
 pub struct Gpu {
@@ -28,6 +30,7 @@ pub struct Gpu {
     res: Option<Resources>,
     scene_entry: &'static str,
     pub scale: u32,
+    pub season: usize,
 }
 
 struct Resources {
@@ -41,15 +44,23 @@ struct Resources {
     /// The aquarium's betta. With it the blit pipeline takes the scene's bind group too (group
     /// 0), and the low texture and the betta's picture as group 1
     fish: Option<FishRes>,
+    /// What draws the things in the tank, and where they are this frame
+    things: Option<(wgpu::RenderPipeline, wgpu::Buffer)>,
 }
 
 /// A WebP image as RGBA8, premultiplied when it has alpha
 fn webp(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    decode(bytes, true)
+}
+
+fn decode(bytes: &[u8], premultiply: bool) -> Option<(u32, u32, Vec<u8>)> {
     let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
     let (w, h) = d.dimensions();
     let mut buf = vec![0u8; d.output_buffer_size()?];
     d.read_image(&mut buf).ok()?;
-    let rgba = if d.has_alpha() {
+    let rgba = if d.has_alpha() && !premultiply {
+        buf
+    } else if d.has_alpha() {
         for px in buf.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             for c in &mut px[..3] {
@@ -134,27 +145,26 @@ fn blank() -> (u32, u32, Vec<u8>) {
     (1, 1, vec![0u8; 4])
 }
 
-/// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the plants, a layer a depth
-/// and the empty tank last, and the shader's masks. Other scenes get one clear texel for each.
-fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [wgpu::TextureView; 2] {
-    let load = |b: &[u8]| if on { webp(b).unwrap_or_else(blank) } else { blank() };
-    let layers: [&[u8]; 5] = [
-        include_bytes!("aquarium/fern.webp"),
-        include_bytes!("aquarium/lantern.webp"),
-        include_bytes!("aquarium/bamboo.webp"),
-        include_bytes!("aquarium/bushes.webp"),
-        include_bytes!("aquarium/tank.webp"),
+/// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the room with the empty tank,
+/// this season (its alpha marks the window panes and the sand), and all that stands in it on one
+/// sheet. Other scenes get one clear texel for each.
+fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, season: Option<usize>) -> [wgpu::TextureView; 2] {
+    let rooms: [&[u8]; 4] = [
+        include_bytes!("aquarium/winter.webp"),
+        include_bytes!("aquarium/spring.webp"),
+        include_bytes!("aquarium/summer.webp"),
+        include_bytes!("aquarium/autumn.webp"),
     ];
     // decoding takes a while: a thread each
-    let layers: Vec<_> = std::thread::scope(|s| {
-        let jobs: Vec<_> = layers.iter().map(|b| s.spawn(|| load(b))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    let (room, things) = std::thread::scope(|s| {
+        let room = s.spawn(|| season.and_then(|n| decode(rooms[n % 4], false)).unwrap_or_else(blank));
+        let things = season.and_then(|_| webp(include_bytes!("aquarium/things.webp"))).unwrap_or_else(blank);
+        (room.join().unwrap(), things)
     });
-    let (pw, ph) = (layers[0].0, layers[0].1);
-    let layers: Vec<Vec<u8>> = layers.into_iter().map(|l| l.2).collect();
-    let plants = texture(device, queue, "plants", pw, ph, &layers);
-    let (w, h, d) = load(include_bytes!("aquarium/aux.webp"));
-    [view(plants, true), view(texture(device, queue, "masks", w, h, &[d]), false)]
+    [
+        view(texture(device, queue, "room", room.0, room.1, &[room.2]), true),
+        view(texture(device, queue, "things", things.0, things.1, &[things.2]), false),
+    ]
 }
 
 const FISH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -304,7 +314,7 @@ impl FishRes {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("betta's picture"),
-                    size: wgpu::Extent3d { width: w, height: w * 6 / 10, depth_or_array_layers: 1 },
+                    size: wgpu::Extent3d { width: w, height: w * 8 / 10, depth_or_array_layers: 1 },
                     mip_level_count: 1,
                     sample_count: samples,
                     dimension: wgpu::TextureDimension::D2,
@@ -363,7 +373,7 @@ pub struct Target {
 }
 
 impl Gpu {
-    pub fn new(scene: &str, scale: u32) -> Self {
+    pub fn new(scene: &str, scale: u32, season: usize) -> Self {
         let instance =
             wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
         // Scenes with fine detail (leaves, the aquarium's caustics) cap the render divisor so they stay sharp
@@ -374,7 +384,7 @@ impl Gpu {
             _ => ("fs_fire", 8),
         };
         let scale = scale.clamp(1, max_scale);
-        Gpu { instance, adapter: None, device: None, queue: None, res: None, scene_entry, scale }
+        Gpu { instance, adapter: None, device: None, queue: None, res: None, scene_entry, scale, season }
     }
 
     /// Wayland 표면으로 그릴 대상을 만든다.
@@ -458,7 +468,7 @@ impl Gpu {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -477,7 +487,8 @@ impl Gpu {
             ],
         });
         let aquarium = self.scene_entry == "fs_aquarium";
-        let [plants_view, masks_view] = aquarium_textures(device, self.queue.as_ref().unwrap(), aquarium);
+        let [room_view, things_view] =
+            aquarium_textures(device, self.queue.as_ref().unwrap(), aquarium.then_some(self.season));
         let sprite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -492,8 +503,8 @@ impl Gpu {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sprite_sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&plants_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&masks_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&room_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&things_view) },
             ],
         });
         let mut blit_entries = vec![
@@ -544,7 +555,7 @@ impl Gpu {
                 })
             };
         let scene_pipeline = pipeline(&scene_mod, self.scene_entry, &[&scene_layout], format);
-        // the aquarium's blit draws the tank, the betta and the front plants at full resolution
+        // the aquarium's blit draws the room and the tank at full resolution
         // over the light (caustics, shafts) worked out at low resolution
         let fish = aquarium.then(|| FishRes::new(device, self.queue.as_ref().unwrap()));
         let blit_pipeline = if aquarium {
@@ -552,6 +563,50 @@ impl Gpu {
         } else {
             pipeline(&blit_mod, "fs_blit", &[&blit_layout], format)
         };
+        let things = aquarium.then(|| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[&scene_layout, &blit_layout],
+                push_constant_ranges: &[],
+            });
+            let size = std::mem::size_of::<super::tank::Quad>() as u64;
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("things"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &scene_mod,
+                    entry_point: Some("vs_piece"),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: size,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4],
+                    }],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &scene_mod,
+                    entry_point: Some("fs_piece"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("things"),
+                size: size * super::tank::MAX_QUADS as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (pipeline, buffer)
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -559,8 +614,17 @@ impl Gpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        self.res =
-            Some(Resources { format, uniforms, scene_pipeline, scene_bind, blit_pipeline, blit_layout, sampler, fish });
+        self.res = Some(Resources {
+            format,
+            uniforms,
+            scene_pipeline,
+            scene_bind,
+            blit_pipeline,
+            blit_layout,
+            sampler,
+            fish,
+            things,
+        });
         self.res.as_ref().unwrap()
     }
 
@@ -616,7 +680,7 @@ impl Gpu {
         t.low = Some((view, bind));
     }
 
-    pub fn render(&mut self, t: &mut Target, u: Uniforms, pose: Option<super::betta::Pose>) {
+    pub fn render(&mut self, t: &mut Target, u: Uniforms, betta: Option<&super::betta::Betta>) {
         let (Some(config), Some((low_view, blit_bind)), Some(res), Some(device), Some(queue)) =
             (&t.config, &t.low, &self.res, &self.device, &self.queue)
         else {
@@ -632,7 +696,13 @@ impl Gpu {
         };
         let view = frame.texture.create_view(&Default::default());
         let mut enc = device.create_command_encoder(&Default::default());
-        if let (Some(fish), Some(target), Some(pose)) = (&res.fish, &t.fish, pose) {
+        let mut count = 0;
+        if let (Some((_, buffer)), Some(betta)) = (&res.things, betta) {
+            let quads = super::tank::quads(betta);
+            count = quads.len() as u32;
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&quads));
+        }
+        if let (Some(fish), Some(target), Some(pose)) = (&res.fish, &t.fish, betta.map(|b| b.pose())) {
             queue.write_buffer(&fish.pose, 0, bytemuck::bytes_of(&pose));
             fish.draw(&mut enc, target, pose.spine[8][2] > 0.0);
         }
@@ -663,6 +733,11 @@ impl Gpu {
                 pass.set_bind_group(0, bind, &[]);
             }
             pass.draw(0..3, 0..1);
+            if let (1, Some((pipeline, buffer))) = (pass_i, &res.things) {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..72, 0..count);
+            }
         }
         queue.submit([enc.finish()]);
         frame.present();

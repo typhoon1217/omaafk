@@ -17,7 +17,7 @@ const COMMANDS: &[&str] = &[
     "-h",
     "--help",
 ];
-const VALUE_FLAGS: &[&str] = &["--scene", "--fps", "--scale", "--seconds", "--file"];
+const VALUE_FLAGS: &[&str] = &["--scene", "--fps", "--scale", "--seconds", "--file", "--season"];
 
 #[derive(Debug, Default)]
 pub struct Args {

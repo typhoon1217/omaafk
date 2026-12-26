@@ -164,6 +164,7 @@ omaafk video --file ~/Videos/rain.mp4
 | option | |
 |---|---|
 | `--scene NAME` | gpu: `fire`, `aurora`, `aquarium`, `valley` · ascii: `fire`, `aquarium`, `pet` |
+| `--season NAME` | gpu aquarium: `auto` (by date), `winter`, `spring`, `summer`, `autumn` |
 | `--demo` | fake herdr status, for screenshots |
 | `--no-status`, `--no-widgets` | hide the agent status or every widget |
 | `--fps N`, `--scale N` | GPU frame rate and render divisor (default 30 fps at 1/4 resolution) |
@@ -177,6 +178,7 @@ omaafk video --file ~/Videos/rain.mp4
 mode = "gpu"                     # gpu | video | ascii
 gpu_scene = "fire"               # fire | aurora | aquarium | valley
 ascii_scene = "fire"             # fire | aquarium | pet
+season = "auto"                  # aquarium window: auto | winter | spring | summer | autumn
 video_file = ""                  # empty = the video from `omaafk fetch`
 status = true                    # herdr status
 gpu_fps = 30
@@ -210,10 +212,10 @@ blender -b out/fireplace.blend -P fireplace.py -- render
 ../make-loop.sh out/frames fireplace.mp4    # crossfades the seam so it loops forever
 ```
 
-The aquarium's betta and tank are pictures generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), modelled on the author's own. The tank is taken apart into layers, so the betta can pass behind the fern or the lantern and be seen through its windows; the plants sway, and give way when it swims past. The betta is a mesh bent in real time: it swims in fits and starts, its spine follows its head round a turn, and the long fins trail closed and open like fans to flare or stretch. The breast fins brake, turn and hold it in place, and lie still otherwise. Its habits come from studies of real ones: it rests against a leaf, gulps air at the surface, nips at the sand, and builds a bubble nest that grows as it tends it and shrinks when it doesn't. The shader adds the rippling surface with its reflections, the light and the bubbles. To pack the pictures again:
+The aquarium's pictures were generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), modelled on the author's own tank and betta. The tank stands by a window, and the view follows the season: snow falls in winter, petals in spring, leaves in autumn (`season` in the config, or `--season`). Every leaf, stalk and stone is cut out on its own and stands at its own depth, sways by itself and gives way when the betta swims past. The betta is a mesh bent in real time that swims in all three dimensions: it comes up to the glass and grows, goes off to the back and shrinks, and is seen from every side as it turns. It passes between things by their depth, and never through one. Its spine follows its head round a turn; the long fins trail closed, open like fans in a turn, and flare. The breast fins brake, turn and hold it in place, and lie still otherwise. Its habits come from studies of real ones: it rests against a leaf, gulps air at the surface, nips at the sand, and builds a nest of bubbles that float, jostle and burst one by one. To pack the pictures again:
 
 ```sh
-python3 scenes/blender/tank.py PICTURES/mytank_scene.png PICTURES/mytank_fern.png PICTURES/mytank_lantern.png /tmp/tank
+python3 scenes/blender/tank.py PICTURES/room /tmp/tank src/wl/pieces.rs   # needs numpy and Pillow
 python3 scenes/blender/fish.py PICTURES/mybetta_portrait.png /tmp/fish.png
 python3 scenes/blender/cut.py PICTURES/pec.png /tmp/pec.png
 scenes/blender/pack.sh /tmp/tank /tmp/fish.png /tmp/pec.png   # writes src/wl/aquarium/*.webp

@@ -1,34 +1,32 @@
-"""Takes one photograph-like picture of the tank apart into the layers the betta swims between.
+"""Packs the aquarium's pictures: the room with the empty tank, a season each, and the sheet of
+all that stands in the tank, every leaf, stalk and stone cut out on its own.
 
-  python3 scenes/blender/tank.py SCENE.png FERN_BLUE.png LANTERN_GREEN.png OUT_DIR
+  python3 scenes/blender/tank.py PICTURES OUT_DIR PIECES.rs     # needs numpy and Pillow
 
-SCENE is the whole tank; FERN_BLUE and LANTERN_GREEN are the same picture with all but the fern
-or the lantern keyed out, and give only their outlines (and what the bushes hide of the
-lantern). Every layer keeps its place, so laid over each other they are the scene again.
-Writes tank.png (the scene, filled in behind what moves), fern, lantern, bamboo, bushes (RGBA)
-and aux.png (G: sand that takes the light, B: feathery plants that stir). Then run pack.sh.
+PICTURES has room_{winter,spring,summer,autumn}.png (one picture, edited so that only the view
+through the window differs) and, on flat blue or green, leaves.png, bamboo.png, stems.png and
+lantern.png. Writes OUT_DIR/*.png for pack.sh, and where each piece is on the sheet to PIECES.rs.
 """
 import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-SCENE, FERN, LANTERN, OUT = sys.argv[1:5]
+SRC, OUT, TABLE = sys.argv[1:4]
 CROP = (0, 0, 2522, 1419)  # 16:9 out of 2688x1512
 SIZE = (2048, 1152)
+SHEET = (4096, 2048)
 
 
-def load(f):
-    return np.asarray(Image.open(f).convert("RGB"), np.float32) / 255
+def load(name):
+    return np.asarray(Image.open(f"{SRC}/{name}.png").convert("RGB"), np.float32) / 255
 
 
-def blur(a, r):
-    im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
-    return np.asarray(im.filter(ImageFilter.GaussianBlur(r)), np.float32) / 255
+def image(a):
+    return Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
-def grow(a, r):
-    im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
-    return np.asarray(im.filter(ImageFilter.MaxFilter(2 * r + 1)), np.float32) / 255
+def filtered(a, f):
+    return np.asarray(image(a).filter(f), np.float32) / 255
 
 
 def ramp(x, a, b):
@@ -36,101 +34,119 @@ def ramp(x, a, b):
     return t * t * (3 - 2 * t)
 
 
-def fill(rgb, hole):
-    """Fills the hole from its surroundings, coarse to fine."""
-    w = 1 - hole[..., None]
-    levels = [(rgb * w, w)]
-    while min(levels[-1][0].shape[:2]) > 4:
-        c, k = levels[-1]
-        h, v = c.shape[0] // 2 * 2, c.shape[1] // 2 * 2
-        half = lambda x: (x[0:h:2, 0:v:2] + x[1:h:2, 0:v:2] + x[0:h:2, 1:v:2] + x[1:h:2, 1:v:2]) / 4
-        levels.append((half(c), half(k)))
-    c, k = levels[-1]
-    out = c / np.maximum(k, 1e-4)
-    for c, k in reversed(levels[:-1]):
-        size = (c.shape[1], c.shape[0])
-        up = np.stack([np.asarray(Image.fromarray(out[..., i]).resize(size, Image.BILINEAR)) for i in range(3)], -1)
-        k1 = np.clip(k, 0, 1)
-        out = c + up * (1 - k1)
+# ---- the rooms, with what is window and what is sand in the alpha
+rooms = {s: load(f"room_{s}") for s in ("winter", "spring", "summer", "autumn")}
+H, W = rooms["winter"].shape[:2]
+yy = np.mgrid[0:H, 0:W][0]
+# the panes: across (the last mirrored in the side glass); down, over the water, in its surface and under it
+view = Image.new("L", (W, H), 0)
+for x0, x1 in [(838, 1046), (1072, 1285), (1402, 1615), (1641, 1849), (2362, 2514)]:
+    for y0, y1 in [(0, 112), (138, 507), (533, 871)][x0 > 2000:]:
+        ImageDraw.Draw(view).rectangle((x0, y0, x1, y1), fill=255)
+view = np.asarray(view.filter(ImageFilter.GaussianBlur(3)), np.float32) / 255
+w = rooms["winter"]
+sand = ramp(w.min(-1), 0.38, 0.62) * ramp(yy, 1140, 1200) * (1 - ramp(yy, 1360, 1400))
+alpha = np.maximum(view, filtered(sand, ImageFilter.GaussianBlur(4)))
+for s, rgb in rooms.items():
+    im = image(np.dstack([rgb, alpha])).crop(CROP)
+    im = Image.merge("RGBA", [c.resize(SIZE, Image.LANCZOS) for c in im.split()])
+    im.save(f"{OUT}/{s}.png")
+
+
+# ---- the pieces
+def key(rgb, c):
+    """Cuts the picture out of its flat backdrop (c: its channel) and takes the backdrop's colour off the rim."""
+    others = np.max(np.delete(rgb, c, -1), -1)
+    a = 1 - ramp(rgb[..., c] - others, 0.06, 0.50)
+    a[(yy > 1330) & (np.mgrid[0:H, 0:W][1] > 2480)] = 0
+    rgb = rgb.copy()
+    rgb[..., c] = np.minimum(rgb[..., c], others)
+    return rgb, a
+
+
+def bleed(rgb, a):
+    """Colour carried out past the rim, so that no backdrop shows in the smaller mips."""
+    known = (a > 0.85).astype(np.float32)[..., None]
+    out = rgb * known
+    for r in (2, 6, 18):
+        c = np.stack([filtered(out[..., i], ImageFilter.BoxBlur(r)) for i in range(3)], -1)
+        k = filtered(known[..., 0], ImageFilter.BoxBlur(r))[..., None]
+        out = np.where(known > 0, out, c / np.maximum(k, 1e-3) * (k > 0.004))
+        known = np.maximum(known, k > 0.004)
     return out
 
 
-scene, fern, lantern = load(SCENE), load(FERN), load(LANTERN)
-H, W = scene.shape[:2]
-yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-
-fern_a = 1 - ramp(fern[..., 2] - np.maximum(fern[..., 0], fern[..., 1]), 0.05, 0.45)
-lantern_a = 1 - ramp(lantern[..., 1] - np.maximum(lantern[..., 0], lantern[..., 2]), 0.05, 0.40)
-for a in (fern_a, lantern_a):  # not the mark in the corner
-    a[(yy > 1330) & (xx > 2480)] = 0
-lantern_a *= ramp(yy, 232, 262)  # its top is up among the reflections, and stays there
-
-# the bushes: the greenest things low in front
-green = scene[..., 1] - np.maximum(scene[..., 0], scene[..., 2])
-where = np.zeros((H, W), np.float32)
-where[1000:1320, 1232:1600] = 1
-where[1000:1375, 1880:2400] = 1
-leafy = ramp(green, 0.035, 0.10)
-closed = 1 - grow(1 - grow(leafy, 3), 3)  # with the stems and shaded leaves between
-bushes_a = np.maximum(leafy, closed * ramp(blur(leafy, 12), 0.25, 0.5)) * blur(where, 6)
-
-# the near stalks, traced down both sides (y, left, right) and drawn to the nearest edge
-STALKS = [
-    [(124, 200, 316), (470, 270, 380), (850, 340, 448), (1150, 380, 476), (1335, 408, 496)],
-    [(124, 410, 520), (450, 428, 537), (650, 464, 560), (990, 486, 583), (1250, 500, 602)],
-    [(140, 2344, 2448), (330, 2334, 2440), (580, 2318, 2420), (810, 2280, 2386), (1040, 2270, 2366), (1180, 2262, 2350)],
-    [(140, 2472, 2586), (330, 2462, 2580), (620, 2436, 2544), (950, 2404, 2512), (1290, 2394, 2484)],
-]
-grad = np.abs(np.diff(blur(scene.mean(-1), 2), axis=1, append=0))
-stalks = Image.new("L", (W, H), 0)
-for s in STALKS:
-    ys = np.arange(s[0][0], s[-1][0])
-    sides = []
-    for k in (1, 2):
-        guess = np.interp(ys, [p[0] for p in s], [p[k] for p in s])
-        near = np.arange(-12, 13)
-        cost = np.stack([grad[ys, np.clip((guess + d).astype(int), 0, W - 1)] - 0.0006 * abs(d) for d in near])
-        off = near[cost.argmax(0)].astype(np.float32)
-        off = np.array([np.median(off[max(0, i - 35):i + 36]) for i in range(len(off))])
-        sides.append(guess + np.convolve(np.pad(off, 15, mode="edge"), np.ones(31) / 31, "valid"))
-    left, right = sides
-    ImageDraw.Draw(stalks).polygon(
-        [(float(x) + 1.5, float(y)) for x, y in zip(left, ys)] + [(float(x) - 1.5, float(y)) for x, y in zip(right[::-1], ys[::-1])], fill=255)
-bamboo_a = blur(np.asarray(stalks, np.float32) / 255, 1.0) * (1 - fern_a) * (1 - bushes_a)
-
-# what the bushes hide of the lantern comes from its own picture
-under = grow(bushes_a, 5)[..., None]
-lantern_rgb = scene * (1 - under) + lantern * under
-base = scene * (1 - lantern_a[..., None] * under) + lantern * lantern_a[..., None] * under
-hole = np.maximum(grow(fern_a, 2), grow(bushes_a, 2) * (1 - lantern_a)) * (1 - np.clip(bamboo_a * 2, 0, 1))
-base = fill(base, np.clip(hole * 1.5, 0, 1))
-
-sand = ramp(scene.min(-1), 0.42, 0.62) * ramp(yy, 1010, 1120) * (1 - ramp(yy, 1370, 1400))
-sand = np.maximum(blur(sand, 5), blur(np.clip(hole, 0, 1) * (yy > 1150), 5))
-sand *= (1 - blur(lantern_a, 3)) * (1 - bamboo_a)
-stir = np.zeros((H, W), np.float32)
-stir[680:1180, 0:350] = 1
-stir[340:900, 2590:] = 1
-stir = blur(stir, 45) * (1 - blur(grow(np.asarray(stalks, np.float32) / 255, 8), 6))
+def parts(a, n):
+    """The n biggest separate things in the picture, left to right, each as a mask."""
+    cell = 8
+    small = a[: H // cell * cell, : W // cell * cell].reshape(H // cell, cell, W // cell, cell).max((1, 3)) > 0.3
+    label = np.zeros(small.shape, int)
+    found = []
+    for start in zip(*np.nonzero(small)):
+        if label[start]:
+            continue
+        k = len(found) + 1
+        label[start], todo, count = k, [start], 0
+        while todo:
+            y, x = todo.pop()
+            count += 1
+            for q in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= q[0] < small.shape[0] and 0 <= q[1] < small.shape[1] and small[q] and not label[q]:
+                    label[q] = k
+                    todo.append(q)
+        found.append((count, k))
+    assert len(found) >= n, f"found {len(found)} of {n}"
+    masks = []
+    for _, k in sorted(found, reverse=True)[:n]:
+        m = np.kron((label == k).astype(np.float32), np.ones((cell, cell), np.float32))
+        masks.append(np.pad(m, ((0, H - m.shape[0]), (0, W - m.shape[1]))))
+    return sorted(masks, key=lambda m: np.flatnonzero(m.any(0)).mean())
 
 
-def save(name, a):
-    im = Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).crop(CROP)
-    if a.shape[-1] == 4:  # shrunk with its colour weighted by alpha, and the colour bled outward
-        p = np.asarray(im, np.float32) / 255
-        rgb = fill(p[..., :3], 1 - (p[..., 3] > 0.6))
-        im = Image.merge("RGBA", (*Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).split(), im.getchannel("A")))
-        c = im.convert("RGB").resize(SIZE, Image.LANCZOS)
-        im = Image.merge("RGBA", (*c.split(), im.getchannel("A").resize(SIZE, Image.LANCZOS)))
-    else:
-        im = im.resize(SIZE, Image.LANCZOS)
-    im.save(f"{OUT}/{name}.png")
+pieces = []
 
 
-rgba = lambda c, a: np.dstack([c, a])
-save("tank", base)
-save("fern", rgba(scene, fern_a))
-save("lantern", rgba(lantern_rgb, lantern_a))
-save("bamboo", rgba(scene, bamboo_a))
-save("bushes", rgba(scene, bushes_a))
-save("aux", np.dstack([np.zeros_like(sand), sand, stir]))
+def take(picture, names, c, height, whole=False):
+    rgb, a = key(load(picture), c)
+    counts = {}
+    for mask in parts(a, sum(names.values())):
+        cut = a * mask
+        rows, cols = np.flatnonzero((cut > 0.3).any(1)), np.flatnonzero((cut > 0.3).any(0))
+        y0, y1 = (0, H) if whole else (rows[0], rows[-1] + 1)
+        x0, x1 = max(cols[0] - 3, 0), min(cols[-1] + 4, W)
+        # of two kinds in one picture, the taller comes first
+        name = list(names)[0 if y1 - y0 > H * 0.4 or len(names) == 1 else 1]
+        counts[name] = counts.get(name, 0) + 1
+        p = image(np.dstack([bleed(rgb[y0:y1, x0:x1], cut[y0:y1, x0:x1]), cut[y0:y1, x0:x1]]))
+        k = min(height / H, 1.0)
+        size = (max(round(p.width * k), 1), max(round(p.height * k), 1))
+        piece = name if names[name] == 1 else f"{name}_{counts[name]}"
+        pieces.append((piece, Image.merge("RGBA", [b.resize(size, Image.LANCZOS) for b in p.split()])))
+
+
+take("bamboo", {"BAMBOO": 6}, 2, 1300, whole=True)
+take("leaves", {"LEAF": 8}, 2, 1200)
+take("stems", {"HORNWORT": 4, "BUSH": 4}, 2, 1200)
+take("lantern", {"LANTERN": 1}, 1, 1100)
+
+# onto the sheet, in shelves, tallest first
+sheet = Image.new("RGBA", SHEET)
+x = y = shelf = 0
+rects = {}
+for name, p in sorted(pieces, key=lambda q: -q[1].height):
+    if x + p.width + 16 > SHEET[0]:
+        x, y, shelf = 0, y + shelf, 0
+    assert y + p.height + 16 <= SHEET[1], "the sheet is full"
+    sheet.paste(p, (x + 8, y + 8))
+    rects[name] = (x + 8, y + 8, p.width, p.height)
+    x, shelf = x + p.width + 16, max(shelf, p.height + 16)
+sheet.save(f"{OUT}/things.png")
+with open(TABLE, "w") as f:
+    f.write("//! Where each piece is on aquarium/things.webp; written by scenes/blender/tank.py.\n\n")
+    f.write("#[derive(Clone, Copy)]\npub struct Piece {\n    /// left, top, right, bottom\n    pub uv: [f32; 4],\n")
+    f.write("    /// width over height\n    pub aspect: f32,\n}\n\n")
+    for n in sorted(rects):
+        a, b, pw, ph = rects[n]
+        uv = [a / SHEET[0], b / SHEET[1], (a + pw) / SHEET[0], (b + ph) / SHEET[1]]
+        f.write(f"pub const {n}: Piece = Piece {{ uv: [{', '.join(f'{v:.5f}' for v in uv)}], aspect: {pw / ph:.4f} }};\n")
+print({n: r[2:] for n, r in rects.items()}, "shelves to", y + shelf)

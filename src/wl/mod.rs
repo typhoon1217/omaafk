@@ -8,7 +8,10 @@
 
 mod betta;
 mod fish;
+mod foam;
 mod gpu;
+mod pieces;
+mod tank;
 
 use crate::args::Args;
 use crate::status::{self, Herdr, Summary};
@@ -141,6 +144,7 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
 
     let scene = args.value("--scene").unwrap_or(&cfg.gpu_scene).to_owned();
     let scale = args.num("--scale").unwrap_or(cfg.gpu_scale);
+    let season = tank::season(args.value("--season").unwrap_or(&cfg.season));
     let fps: u32 = args.num("--fps").filter(|&f: &u32| f > 0).unwrap_or(cfg.gpu_fps);
     let seconds: Option<f32> = args.num("--seconds");
     let herdr = status::source(args, &cfg);
@@ -160,7 +164,7 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
         screens: Vec::new(),
         keyboard: None,
         pointer: None,
-        gpu: (mode == Mode::Gpu).then(|| gpu::Gpu::new(&scene, scale)),
+        gpu: (mode == Mode::Gpu).then(|| gpu::Gpu::new(&scene, scale, season)),
         renderer,
         owl_painter,
         widgets: if args.has("--no-panel") || args.has("--no-widgets") {
@@ -318,13 +322,13 @@ impl App {
             let Some(full) = scr.full.as_mut().filter(|f| f.configured) else { continue };
             let Some(target) = full.target.as_mut() else { continue };
             let aspect = full.size.0 as f32 / full.size.1.max(1) as f32;
-            let (betta, pose) = if aquarium {
+            let betta = if aquarium {
                 let (b, last) = scr.betta.get_or_insert_with(|| (betta::Betta::new(0x9e37_79b9 ^ i as u32), t));
                 b.update(t - *last, mood, aspect);
                 *last = t;
-                (b.params(), Some(b.pose()))
+                Some(&*b)
             } else {
-                ([[0.0; 4]; 4], None)
+                None
             };
             let u = gpu::Uniforms {
                 time: t,
@@ -333,11 +337,12 @@ impl App {
                 alert: if s.blocked > 0 { 1.0 } else { 0.0 },
                 n,
                 res_y: (full.size.1 / scale).max(1) as f32,
-                _pad: [0.0; 2],
+                season: gpu.season as f32,
+                _pad: 0.0,
                 agents,
-                betta,
+                betta: betta.map_or([[0.0; 4]; 2], |b| b.params()),
             };
-            gpu.render(target, u, pose);
+            gpu.render(target, u, betta);
         }
     }
 

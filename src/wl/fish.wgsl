@@ -99,7 +99,7 @@ fn body_at(x0: f32, y0: f32, fin: f32, thick: f32, side: f32, root: vec2f) -> ve
     x += drift * 15.0 * pow(fin, 1.2) * cos(ph - 4.6 * fin - 2.0 * u);
     y += drift * 21.0 * pow(fin, 1.2) * sin(ph - 4.0 * fin - 2.6 * u);
     y += drift * 9.0 * pow(fin, 1.3) * sin(ph * 1.73 + 7.0 * angle - 3.0 * fin);
-    y += (pose.life.w * 4.0 + drift * 2.0) * fin * fin * sin(pose.wave.x * 0.5 + ph * 2.0 + 16.0 * angle);
+    y += (pose.life.w * 6.0 + drift * 2.0) * fin * fin * sin(pose.wave.x * 0.5 + ph * 2.0 + 16.0 * angle);
 
     // ... and sideways, with the body's own beat, which starts small behind the gills and grows;
     // the head swings a little the other way
@@ -109,7 +109,7 @@ fn body_at(x0: f32, y0: f32, fin: f32, thick: f32, side: f32, root: vec2f) -> ve
     z += drift * 20.0 * pow(fin, 1.5) * sin(ph * 1.41 + 5.0 * angle - 2.0 * fin);
     z += (9.0 + 13.0 * fold) * fin * sin(26.0 * angle + 0.8 * sin(ph));
     z += pose.wave.w * 150.0 * pow(fin, 1.2) * (0.75 + 0.35 * sin(angle));
-    z += side * (thick * (1.0 + 0.05 * gill * throat) + gill * cover * 13.0);
+    z += side * (thick * (1.0 + 0.05 * gill * throat) + gill * (1.0 + 1.3 * smoothstep(0.5, 1.0, gill)) * cover * 13.0);
 
     let middle = (SNOUT_X + TAIL_X) * 0.5;
     return place((x - middle) / UNIT, (AXIS_Y - y) / UNIT, z / UNIT);
@@ -148,7 +148,7 @@ fn vs(@location(0) at: vec4f, @location(1) more: vec4f, @location(2) uv: vec2f, 
     }
     var o: V;
     let near = 3.0 / (3.0 + p.z);
-    o.pos = vec4f(p.x * near / 0.70, p.y * near / 0.42, 0.5 + 0.6 * p.z, 1.0);
+    o.pos = vec4f(p.x * near / 0.70, p.y * near / 0.56, 0.5 + 0.6 * p.z, 1.0);
     o.uv = uv;
     o.normal = cross(a - p, b - p) * 1.0e4;
     o.kind = more.zw;
@@ -166,7 +166,7 @@ fn shade(in: V) -> vec4f {
         // clear, with dark rays: hardly more than a shimmer
         c = textureSample(fin_tex, smp, uv);
         let rays = dot(c.rgb, vec3f(0.33)) / max(c.a, 0.05);
-        c = vec4f(vec3f(0.17, 0.17, 0.19) * (0.5 + rays), 1.0) * c.a * (0.20 + 0.34 * smoothstep(0.75, 0.35, rays));
+        c = vec4f(vec3f(0.11, 0.11, 0.125) * (0.35 + 1.1 * rays), 1.0) * c.a * (0.12 + 0.42 * smoothstep(0.75, 0.35, rays));
     } else {
         // the eyeball turns in its socket: the iris slides, the rim stays
         let d = px - vec2f(1889.0, 745.0);

@@ -41,6 +41,7 @@ USAGE
 
 OPTIONS
   --scene NAME      ascii: fire, aquarium, pet   gpu: fire, aurora, aquarium, valley
+  --season NAME     gpu aquarium: auto, winter, spring, summer, autumn
   --screensaver     exit on any key or mouse movement
   --no-status       hide herdr agent status
   --no-widgets      gpu/video: no widgets
