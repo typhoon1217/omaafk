@@ -7,6 +7,7 @@
 //! 스크린세이버 모드면 키를 누르거나 마우스를 움직이는 순간 끝난다.
 
 mod betta;
+mod fish;
 mod gpu;
 
 use crate::args::Args;
@@ -317,13 +318,13 @@ impl App {
             let Some(full) = scr.full.as_mut().filter(|f| f.configured) else { continue };
             let Some(target) = full.target.as_mut() else { continue };
             let aspect = full.size.0 as f32 / full.size.1.max(1) as f32;
-            let betta = if aquarium {
+            let (betta, pose) = if aquarium {
                 let (b, last) = scr.betta.get_or_insert_with(|| (betta::Betta::new(0x9e37_79b9 ^ i as u32), t));
                 b.update(t - *last, mood, aspect);
                 *last = t;
-                b.params()
+                (b.params(), Some(b.pose()))
             } else {
-                [[0.0; 4]; 4]
+                ([[0.0; 4]; 4], None)
             };
             let u = gpu::Uniforms {
                 time: t,
@@ -336,7 +337,7 @@ impl App {
                 agents,
                 betta,
             };
-            gpu.render(target, u);
+            gpu.render(target, u, pose);
         }
     }
 

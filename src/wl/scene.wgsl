@@ -10,13 +10,12 @@ struct U {
     _p0: f32,
     _p1: f32,
     agents: array<vec4f, 4>, // 에이전트마다 1 idle, 2 working, 3 done, 4 blocked
-    // the aquarium's betta, from betta.rs params: (centre x, y, size, tilt), (layer a, layer b,
-    // mix, mirrored), the same for the clip fading out, (its weight, depth, velocity)
+    // the aquarium's betta, from betta.rs params: (centre x, y, size, -), two spare,
+    // (-, depth, velocity)
     betta: array<vec4f, 4>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 // the aquarium's pictures (scenes/blender/, src/wl/aquarium/CREDITS.md); one blank texel in other scenes
-@group(0) @binding(1) var betta_tex: texture_2d_array<f32>;
 @group(0) @binding(2) var pic_smp: sampler;
 @group(0) @binding(3) var plants_tex: texture_2d_array<f32>;
 @group(0) @binding(4) var masks_tex: texture_2d<f32>;
@@ -272,8 +271,8 @@ fn stones(p: vec2f, px: f32, light: vec3f, wet: f32) -> vec4f {
 }
 
 // ---- aquarium ----------------------------------------------------------------
-// One betta in a planted tank. The empty tank, each depth of plants and the betta's clips are
-// pictures (scenes/blender/). What makes it water is worked out here: every depth sways on its
+// One betta in a planted tank. The empty tank, each depth of plants are pictures
+// (scenes/blender/); the betta is drawn by fish.wgsl. What makes it water is worked out here: every depth sways on its
 // own and gives way when the betta swims by, the surface ripples and mirrors what is under it,
 // light dances over the leaves, bubbles rise. Pictures hold display values, so everything blends
 // in display space, without tonemap().
@@ -316,25 +315,13 @@ fn fs_aquarium(in: VOut) -> @location(0) vec4f {
     return vec4f(add, ca);
 }
 
-fn betta_layer(q: vec2f, f: vec4f, lod: f32) -> vec4f {
-    let c = vec2f(select(q.x, -q.x, f.w > 0.5) + 0.5, 0.5 - q.y * 4.0 / 3.0);
-    return mix(textureSampleLevel(betta_tex, pic_smp, c, i32(f.x), lod), textureSampleLevel(betta_tex, pic_smp, c, i32(f.y), lod), f.z);
-}
-
-/// The betta at p (premultiplied); px is a screen pixel's size
-fn betta_at(p: vec2f, px: f32) -> vec4f {
-    let b = u.betta[0];
-    let q = rot(-b.w) * ((p - b.xy) / b.z);
-    if (abs(q.x) > 0.498 || abs(q.y) > 0.373) {
+/// The betta at p (premultiplied), from the picture fish.wgsl has drawn of it
+fn betta_at(p: vec2f) -> vec4f {
+    let q = (p - u.betta[0].xy) / u.betta[0].z;
+    if (abs(q.x) > 0.598 || abs(q.y) > 0.418) {
         return vec4f(0.0);
     }
-    let lod = max(log2(768.0 * px / b.z), 0.0);
-    var c = betta_layer(q, u.betta[1], lod);
-    let old = u.betta[3].x;
-    if (old > 0.0) {
-        c = mix(c, betta_layer(q, u.betta[2], lod), old);
-    }
-    return c;
+    return textureSampleLevel(fish_tex, low_smp, vec2f(q.x / 1.2 + 0.5, 0.5 - q.y / 0.84), 0.0);
 }
 
 /// How far the water has carried a leaf at p, standing h above its root: slow swells crossing
@@ -357,6 +344,7 @@ fn plants(p: vec2f, layer: i32, off: vec2f, lod: f32) -> vec4f {
 
 @group(1) @binding(0) var low_tex: texture_2d<f32>;
 @group(1) @binding(1) var low_smp: sampler;
+@group(1) @binding(2) var fish_tex: texture_2d<f32>;
 
 /// Second pass, at screen resolution: the tank from the back glass to the lens
 @fragment
@@ -398,7 +386,7 @@ fn fs_aquarium_comp(in: VOut) -> @location(0) vec4f {
             m = m * (1.0 - c.a) + c;
         }
         // and the betta, when it comes up
-        let f = betta_at(vec2f(p.x + rip.x * 0.05, 1.80 - p.y + rip.y * 0.04), px * 3.0);
+        let f = betta_at(vec2f(p.x + rip.x * 0.05, 1.80 - p.y + rip.y * 0.04));
         m = m * (1.0 - f.a) + f;
         let k = 0.62 * smoothstep(0.0, 0.10, near) * smoothstep(1.0, 0.8, near) * gl;
         col = mix(col, m.rgb * 0.95 + col * (1.0 - m.a), k);
@@ -434,7 +422,7 @@ fn fs_aquarium_comp(in: VOut) -> @location(0) vec4f {
     }
     col += light.rgb;
 
-    let f = betta_at(p, px);
+    let f = betta_at(p);
     if (f.a > 0.0) {
         // light ripples along its back; further off it pales a little
         let up = clamp((p.y - u.betta[0].y) / u.betta[0].z * 3.0 + 0.55, 0.0, 1.0);

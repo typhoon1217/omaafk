@@ -38,8 +38,9 @@ struct Resources {
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// The blit pipeline takes the scene's bind group too (group 0) and the low texture as group 1 (aquarium)
-    fish_pass: bool,
+    /// The aquarium's betta. With it the blit pipeline takes the scene's bind group too (group
+    /// 0), and the low texture and the betta's picture as group 1
+    fish: Option<FishRes>,
 }
 
 /// A WebP image as RGBA8, premultiplied when it has alpha
@@ -123,35 +124,20 @@ fn texture(
     tex
 }
 
-/// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the betta's clips as layers
-/// of one array, the tank's plants as another, a layer a depth and the empty tank last, and
-/// the shader's masks.
-/// Other scenes get one clear texel for each.
-fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [wgpu::TextureView; 3] {
-    let blank = || (1, 1, vec![0u8; 4]);
+/// A texture's view as an array, or as its one layer
+fn view(t: wgpu::Texture, array: bool) -> wgpu::TextureView {
+    let dimension = if array { wgpu::TextureViewDimension::D2Array } else { wgpu::TextureViewDimension::D2 };
+    t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
+}
+
+fn blank() -> (u32, u32, Vec<u8>) {
+    (1, 1, vec![0u8; 4])
+}
+
+/// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the plants, a layer a depth
+/// and the empty tank last, and the shader's masks. Other scenes get one clear texel for each.
+fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [wgpu::TextureView; 2] {
     let load = |b: &[u8]| if on { webp(b).unwrap_or_else(blank) } else { blank() };
-    let (bw, bh, atlas) = load(include_bytes!("aquarium/betta.webp"));
-    // 8 frames a row
-    let (fw, fh) = if on { (bw / 8, bw / 8 * 3 / 4) } else { (1, 1) };
-    let n = if on { 8 * (bh / fh) } else { 1 };
-    let frames: Vec<Vec<u8>> = (0..n)
-        .map(|i| {
-            let (cx, cy) = ((i % 8) * fw, (i / 8) * fh);
-            let mut f = Vec::with_capacity((fw * fh * 4) as usize);
-            for y in 0..fh {
-                let at = (((cy + y) * bw + cx) * 4) as usize;
-                f.extend_from_slice(&atlas[at..at + (fw * 4) as usize]);
-            }
-            f
-        })
-        .collect();
-    let betta = texture(device, queue, "betta", fw, fh, &frames);
-    let array = |t: wgpu::Texture| {
-        t.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        })
-    };
     let layers: [&[u8]; 9] = [
         include_bytes!("aquarium/layer_0.webp"),
         include_bytes!("aquarium/layer_1.webp"),
@@ -171,14 +157,205 @@ fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [w
     let (pw, ph) = (layers[0].0, layers[0].1);
     let layers: Vec<Vec<u8>> = layers.into_iter().map(|l| l.2).collect();
     let plants = texture(device, queue, "plants", pw, ph, &layers);
-    let flat = |label: &str, b: &[u8]| {
-        let (w, h, d) = load(b);
-        texture(device, queue, label, w, h, &[d]).create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2),
+    let (w, h, d) = load(include_bytes!("aquarium/aux.webp"));
+    [view(plants, true), view(texture(device, queue, "masks", w, h, &[d]), false)]
+}
+
+const FISH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const FISH_DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+const FISH_SAMPLES: u32 = 4;
+
+/// What draws the betta (fish.rs, fish.wgsl) into its own picture
+struct FishRes {
+    solid: wgpu::RenderPipeline,
+    clear: wgpu::RenderPipeline,
+    bind: wgpu::BindGroup,
+    pose: wgpu::Buffer,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    parts: [std::ops::Range<u32>; 4],
+}
+
+/// The betta's picture for one screen, and what it is drawn with
+struct FishTarget {
+    samples: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    picture: wgpu::TextureView,
+}
+
+impl FishRes {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let (w, h, skin) = webp(include_bytes!("aquarium/betta.webp")).unwrap_or_else(blank);
+        let mesh = super::fish::mesh(|u, v| {
+            let x = ((u * w as f32) as i32).clamp(0, w as i32 - 1) as usize;
+            let y = ((v * h as f32) as i32).clamp(0, h as i32 - 1) as usize;
+            skin[(y * w as usize + x) * 4 + 3] as f32 / 255.0
+        });
+        let skin = view(texture(device, queue, "betta", w, h, &[skin]), false);
+        let (w, h, fin) = webp(include_bytes!("aquarium/fin.webp")).unwrap_or_else(blank);
+        let fin = view(texture(device, queue, "breast fin", w, h, &[fin]), false);
+        let buffer = |label, data: &[u8], usage| {
+            let b = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: data.len() as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&b, 0, data);
+            b
+        };
+        let vertices = buffer("betta", bytemuck::cast_slice(&mesh.vertices), wgpu::BufferUsages::VERTEX);
+        let indices = buffer("betta", bytemuck::cast_slice(&mesh.indices), wgpu::BufferUsages::INDEX);
+        let pose = buffer("pose", &[0; std::mem::size_of::<super::betta::Pose>()], wgpu::BufferUsages::UNIFORM);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fish"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("fish.wgsl").into()),
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
             ..Default::default()
-        })
-    };
-    [array(betta), array(plants), flat("masks", include_bytes!("aquarium/aux.webp"))]
+        });
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+        let picture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let uniform = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let frag = wgpu::ShaderStages::FRAGMENT;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fish"),
+            entries: &[
+                entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, uniform),
+                entry(1, frag, picture),
+                entry(2, frag, picture),
+                entry(3, frag, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            ],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fish"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: pose.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&skin) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&fin) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = |entry: &str, solid: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<super::fish::Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x2],
+                    }],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: FISH_FORMAT,
+                        blend: (!solid).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: FISH_DEPTH,
+                    depth_write_enabled: solid,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: FISH_SAMPLES, ..Default::default() },
+                multiview: None,
+                cache: None,
+            })
+        };
+        FishRes {
+            solid: pipeline("fs_solid", true),
+            clear: pipeline("fs_clear", false),
+            bind,
+            pose,
+            vertices,
+            indices,
+            parts: mesh.parts,
+        }
+    }
+
+    /// A picture as sharp as the betta gets on a screen this many pixels high
+    fn target(device: &wgpu::Device, screen: u32) -> FishTarget {
+        let w = (screen as f32 * 0.72).clamp(256.0, 1536.0) as u32;
+        let make = |format, samples, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("betta's picture"),
+                    size: wgpu::Extent3d { width: w, height: w * 7 / 10, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        FishTarget {
+            samples: make(FISH_FORMAT, FISH_SAMPLES, wgpu::TextureUsages::empty()),
+            depth: make(FISH_DEPTH, FISH_SAMPLES, wgpu::TextureUsages::empty()),
+            picture: make(FISH_FORMAT, 1, wgpu::TextureUsages::TEXTURE_BINDING),
+        }
+    }
+
+    fn draw(&self, enc: &mut wgpu::CommandEncoder, t: &FishTarget, right: bool) {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("betta"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &t.samples,
+                resolve_target: Some(&t.picture),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &t.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &self.bind, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        // the far breast fin first, the near one last: which is which depends on where it heads
+        let order = if right { [3, 1, 0, 2] } else { [2, 0, 1, 3] };
+        for pipeline in [&self.solid, &self.clear] {
+            pass.set_pipeline(pipeline);
+            for i in order {
+                pass.draw_indexed(self.parts[i].clone(), 0, 0..1);
+            }
+        }
+    }
 }
 
 /// 출력(모니터) 하나의 화면
@@ -186,6 +363,7 @@ pub struct Target {
     surface: wgpu::Surface<'static>,
     config: Option<wgpu::SurfaceConfiguration>,
     low: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+    fish: Option<FishTarget>,
 }
 
 impl Gpu {
@@ -239,7 +417,7 @@ impl Gpu {
             self.device = Some(device);
             self.queue = Some(queue);
         }
-        Some(Target { surface, config: None, low: None })
+        Some(Target { surface, config: None, low: None, fish: None })
     }
 
     pub fn is_aquarium(&self) -> bool {
@@ -292,7 +470,6 @@ impl Gpu {
                     },
                     count: None,
                 },
-                tex_entry(1, wgpu::TextureViewDimension::D2Array),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -304,7 +481,7 @@ impl Gpu {
             ],
         });
         let aquarium = self.scene_entry == "fs_aquarium";
-        let [betta_view, plants_view, masks_view] = aquarium_textures(device, self.queue.as_ref().unwrap(), aquarium);
+        let [plants_view, masks_view] = aquarium_textures(device, self.queue.as_ref().unwrap(), aquarium);
         let sprite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -318,33 +495,25 @@ impl Gpu {
             layout: &scene_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&betta_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sprite_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&plants_view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&masks_view) },
             ],
         });
-        let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("blit"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
+        let mut blit_entries = vec![
+            tex_entry(0, wgpu::TextureViewDimension::D2),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+        if aquarium {
+            blit_entries.push(tex_entry(2, wgpu::TextureViewDimension::D2));
+        }
+        let blit_layout = device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("blit"), entries: &blit_entries });
         let pipeline =
             |module: &wgpu::ShaderModule, entry: &str, layouts: &[&wgpu::BindGroupLayout], fmt: wgpu::TextureFormat| {
                 let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -381,8 +550,8 @@ impl Gpu {
         let scene_pipeline = pipeline(&scene_mod, self.scene_entry, &[&scene_layout], format);
         // the aquarium's blit draws the tank, the betta and the front plants at full resolution
         // over the light (caustics, shafts) worked out at low resolution
-        let fish_pass = aquarium;
-        let blit_pipeline = if fish_pass {
+        let fish = aquarium.then(|| FishRes::new(device, self.queue.as_ref().unwrap()));
+        let blit_pipeline = if aquarium {
             pipeline(&scene_mod, "fs_aquarium_comp", &[&scene_layout, &blit_layout], format)
         } else {
             pipeline(&blit_mod, "fs_blit", &[&blit_layout], format)
@@ -394,16 +563,8 @@ impl Gpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        self.res = Some(Resources {
-            format,
-            uniforms,
-            scene_pipeline,
-            scene_bind,
-            blit_pipeline,
-            blit_layout,
-            sampler,
-            fish_pass,
-        });
+        self.res =
+            Some(Resources { format, uniforms, scene_pipeline, scene_bind, blit_pipeline, blit_layout, sampler, fish });
         self.res.as_ref().unwrap()
     }
 
@@ -442,18 +603,24 @@ impl Gpu {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
+        let fish = res.fish.is_some().then(|| FishRes::target(device, h));
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&res.sampler) },
+        ];
+        if let Some(f) = &fish {
+            entries.push(wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&f.picture) });
+        }
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("blit"),
             layout: &res.blit_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&res.sampler) },
-            ],
+            entries: &entries,
         });
+        t.fish = fish;
         t.low = Some((view, bind));
     }
 
-    pub fn render(&mut self, t: &mut Target, u: Uniforms) {
+    pub fn render(&mut self, t: &mut Target, u: Uniforms, pose: Option<super::betta::Pose>) {
         let (Some(config), Some((low_view, blit_bind)), Some(res), Some(device), Some(queue)) =
             (&t.config, &t.low, &self.res, &self.device, &self.queue)
         else {
@@ -469,6 +636,10 @@ impl Gpu {
         };
         let view = frame.texture.create_view(&Default::default());
         let mut enc = device.create_command_encoder(&Default::default());
+        if let (Some(fish), Some(target), Some(pose)) = (&res.fish, &t.fish, pose) {
+            queue.write_buffer(&fish.pose, 0, bytemuck::bytes_of(&pose));
+            fish.draw(&mut enc, target, pose.spine[8][2] > 0.0);
+        }
         for (pass_i, (target, pipeline, bind)) in
             [(low_view, &res.scene_pipeline, &res.scene_bind), (&view, &res.blit_pipeline, blit_bind)]
                 .into_iter()
@@ -489,7 +660,7 @@ impl Gpu {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(pipeline);
-            if pass_i == 1 && res.fish_pass {
+            if pass_i == 1 && res.fish.is_some() {
                 pass.set_bind_group(0, &res.scene_bind, &[]);
                 pass.set_bind_group(1, bind, &[]);
             } else {

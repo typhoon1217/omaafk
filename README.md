@@ -192,7 +192,7 @@ Measured on a Ryzen 7 5800H laptop (Vega iGPU driving a 1080p panel):
 |---|---|---|---|
 | Omarchy desktop with animated wallpaper | 25% | | the baseline omaafk replaces |
 | `gpu` fire / aurora | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
-| `gpu` aquarium / valley | 23–25% | 2–10% of one core | water at 1/2 resolution; the aquarium's betta and plants are drawn at full resolution |
+| `gpu` aquarium / valley | 23–25% | 2–12% of one core | water at 1/2 resolution; the aquarium's betta and plants are drawn at full resolution |
 | `video` (1080p HEVC) | 11% | 5% (mpv) | hardware decode on the GPU that drives the display |
 | `ascii` | | 2% | only changed cells are redrawn |
 
@@ -210,14 +210,13 @@ blender -b out/fireplace.blend -P fireplace.py -- render
 ../make-loop.sh out/frames fireplace.mp4    # crossfades the seam so it loops forever
 ```
 
-The aquarium's betta, plants and empty tank are pictures generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), each cut out on its own. The plants are set at eight depths that sway one by one, and give way when the betta swims past; the betta is laid on a mesh in Blender and made to swim, hover, turn and flare, rowing with its breast fins. The shader adds the rippling surface with its reflections, the light and the bubbles:
+The aquarium's betta, plants and empty tank are pictures generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), each cut out on its own. The plants are set at eight depths that sway one by one, and give way when the betta swims past. The betta is a mesh bent in real time: it swims in fits and starts, its spine follows its head round a turn, the long fins trail behind, the breast fins whir, the eyes dart about, and gills and mouth breathe. The shader adds the rippling surface with its reflections, the light and the bubbles. To pack the pictures again:
 
 ```sh
 python3 scenes/blender/tank.py PICTURES /tmp/tank          # needs numpy and Pillow
 python3 scenes/blender/cut.py PICTURES/betta_nopec.png /tmp/fish.png
 python3 scenes/blender/cut.py PICTURES/pec.png /tmp/pec.png
-blender -b -P scenes/blender/betta.py -- /tmp/fish.png /tmp/pec.png /tmp/betta
-scenes/blender/pack.sh /tmp/tank /tmp/betta                # writes src/wl/aquarium/*.webp
+scenes/blender/pack.sh /tmp/tank /tmp/fish.png /tmp/pec.png   # writes src/wl/aquarium/*.webp
 ```
 
 ## How it works
@@ -227,7 +226,7 @@ scenes/blender/pack.sh /tmp/tank /tmp/betta                # writes src/wl/aquar
 - **Widgets.** Each widget is its own layer-shell surface, so it can sit anywhere and ignores input. Cards are drawn on the CPU with tiny-skia and ab_glyph (Korean and CJK fallback through fontconfig) and are only redrawn when their content changes or a row is scrolling.
 - **ascii mode.** A crossterm renderer redraws only changed cells. The fire is a cellular heat field with per-column decay and temporal smoothing, so it flickers gently instead of crackling.
 
-The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and the aquarium's pictures.
+The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and to cut out the aquarium's pictures.
 
 ## License
 
