@@ -49,7 +49,7 @@ fn webp(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut buf = vec![0u8; d.output_buffer_size()?];
     d.read_image(&mut buf).ok()?;
     let rgba = if d.has_alpha() {
-        for px in buf.chunks_exact_mut(4) {
+        for px in buf.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             for c in &mut px[..3] {
                 *c = ((*c as u32 * a + 127) / 255) as u8;
@@ -57,7 +57,7 @@ fn webp(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         }
         buf
     } else {
-        buf.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect()
+        buf.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect()
     };
     Some((w, h, rgba))
 }
