@@ -15,6 +15,9 @@ const RULES_LUA: &str = r#"-- omaafk screensaver rules (written by `omaafk insta
 -- Terminal scenes (foot) and videos (mpv): fullscreen, no animation
 o.window("^omaafk-(ascii|video)$", { fullscreen = true, no_anim = true })
 
+-- The settings window
+o.window("^omaafk-gui$", { float = true, center = true, size = { 1080, 820 } })
+
 -- Widgets: Hyprland blurs the scene behind translucent cards
 hl.layer_rule({ match = { namespace = "^omaafk-widget$" }, blur = true, ignore_alpha = 0.02, no_anim = true, animation = "none" })
 

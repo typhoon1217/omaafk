@@ -8,6 +8,11 @@ readme = "README.md"
 keywords = ["omarchy", "hyprland", "screensaver", "herdr", "ascii"]
 categories = ["command-line-utilities", "visualization"]
 
+[workspace]
+# the settings window is its own program, so that gpui stays out of the screensaver
+members = ["gui"]
+default-members = ["."]
+
 [dependencies]
 # 터미널 장면
 crossterm = "0.29"

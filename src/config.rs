@@ -3,35 +3,7 @@
 use serde::Deserialize;
 use std::path::PathBuf;
 
-pub const DEFAULT_TOML: &str = r#"# omaafk config. Changes apply from the next screensaver.
-
-# How to show it: "gpu" (shader, default) | "ascii" (terminal art) | "video" (video file)
-mode = "gpu"
-
-# Scenes
-gpu_scene = "fire"      # fire, aurora, aquarium, valley
-ascii_scene = "fire"    # fire, aquarium, pet
-
-# Outside the GPU aquarium's window: "auto" follows the date, or winter, spring, summer, autumn
-season = "auto"
-
-# Looping video for mode = "video" (H.264/HEVC, ideally a seamless loop).
-# Empty = the Blender fireplace from `omaafk fetch`.
-video_file = ""
-
-# Show herdr agent status
-status = true
-
-# Widgets (clock, agents, your own commands) live in ~/.config/omaafk/widgets/*.toml,
-# one file per widget. `omaafk widgets init` writes the defaults.
-
-# GPU scenes: frames per second and render divisor (1/N). Lower is lighter.
-gpu_fps = 30
-gpu_scale = 4
-
-# Pause Omarchy's animated wallpaper (owe) while the screensaver is up
-pause_wallpaper = true
-"#;
+pub const DEFAULT_TOML: &str = include_str!("default.toml");
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]

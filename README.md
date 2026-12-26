@@ -141,6 +141,9 @@ cargo install --path . --root ~/.local
 omaafk install                      # take over Omarchy's screensaver
 omaafk fetch                        # optional: download the Blender fireplace video
 omarchy-launch-screensaver force    # try it now
+
+cargo install --path gui --root ~/.local    # optional: the settings window
+omaafk-gui --add-entry                      # and its place in the app launcher
 ```
 
 `omaafk install` writes three things and backs up anything it replaces:
@@ -152,6 +155,14 @@ omarchy-launch-screensaver force    # try it now
 `omaafk uninstall` puts everything back. Nothing under `/usr/share/omarchy` is touched.
 
 **Screensaver without the lock.** The idle timeout is Omarchy's own (`idle.screensaver` in `~/.config/omarchy/shell.json`). Set `idle.lock` to `0` to never lock. Any key or mouse movement brings the desktop back, exactly like Omarchy's screensaver.
+
+## Settings window
+
+<img src="docs/media/gui.webp" alt="omaafk's settings window" width="700">
+
+`omaafk-gui` shows every scene as a picture. Click one to choose it, double-click to start it, or use `←` `→` and `Enter`; `Esc` closes the window. Below are the season, frame rate, detail, video file, widgets, and whether omaafk starts by itself when you are away. Changes go straight into `config.toml` and keep your comments. It wears the Omarchy theme and speaks English and Korean.
+
+It is written in Rust with [gpui](https://gpui.rs), as a program of its own, so the screensaver stays small. It needs Rust 1.100 or newer.
 
 ## Try scenes without installing
 
@@ -231,7 +242,7 @@ scenes/blender/pack.sh /tmp/tank /tmp/fish.png /tmp/pec.png   # writes src/wl/aq
 - **Widgets.** Each widget is its own layer-shell surface, so it can sit anywhere and ignores input. Cards are drawn on the CPU with tiny-skia and ab_glyph (Korean and CJK fallback through fontconfig) and are only redrawn when their content changes or a row is scrolling.
 - **ascii mode.** A crossterm renderer redraws only changed cells. The fire is a cellular heat field with per-column decay and temporal smoothing, so it flickers gently instead of crackling.
 
-The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and to cut out the pictures of the aquarium and the aurora's fjord.
+The runtime, settings window included, is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and to cut out the pictures of the aquarium and the aurora's fjord.
 
 ## License
 
