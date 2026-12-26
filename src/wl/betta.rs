@@ -1,11 +1,13 @@
 //! The aquarium's betta: how it swims and what its body does, worked out on the CPU a little at
 //! a time. fish.wgsl bends the mesh to `pose()`; scene.wgsl sets it in the tank by `params()`.
 //!
-//! It moves the way they do: not gliding along a path but in fits and starts, a few quick kicks,
-//! a stop, a look round, and off again. The spine follows where the head has been, the long fins
-//! trail and swing after it, and eyes, gills and mouth never quite rest. It swims in depth as much as across: toward the glass, away from it and at every
-//! slant between, and turns whichever way is shorter. Every leaf and stone has its own depth
-//! (tank.rs), and while the betta is seen across one it keeps to the side of it that it is on, so
+//! It is in no hurry, as they are: it drifts along with an easy beat, hangs still, looks round,
+//! turns in its own time and drifts on. Once in a while it shoots off like an arrow, or spreads
+//! everything it has and flares at its reflection. The spine follows where the head has been, the
+//! long fins trail and swing after it, and eyes, gills and mouth never quite rest. It swims in
+//! depth as much as across and at every slant between, by choice in among the plants. Every leaf
+//! and stone has its own depth (tank.rs), and while the betta is seen across one it keeps to the
+//! side of it that it is on, so
 //! nothing ever jumps from behind to in front. The breast fins work
 //! only when there is something for them to do: to brake, to turn, to hold it in place; they lie
 //! along its sides when the tail drives it, and are still when it rests.
@@ -21,7 +23,7 @@
 //! comes to the front of the glass and flares.
 
 use super::foam::Foam;
-use super::tank::{DEPTH, THINGS, ground, scale, surface};
+use super::tank::{DEPTH, THINGS, ground, outlet, scale, surface, walls};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
@@ -30,7 +32,7 @@ pub const ASPECT: f32 = 16.0 / 9.0;
 
 // Places in the tank (x 0..1 across, y up, depth): the leaf it rests against, open water in
 // front, and its nest, by a stalk that breaks the surface
-const LEAF: [f32; 3] = [0.440, 0.44, 0.36];
+const LEAF: [f32; 3] = [0.375, 0.40, 0.40];
 const FRONT: [f32; 3] = [0.500, 0.47, 0.04];
 const NEST: [f32; 2] = [0.520, 0.42];
 /// The eye looks straight at this point: what goes away shrinks toward it
@@ -42,7 +44,7 @@ const REACH_UP: f32 = 0.55;
 
 /// One body unit, in backdrop heights, when the betta is at the front of the tank. The fish is
 /// 0.55 of it from snout to tail root, and 0.94 with its fins.
-const SIZE: f32 = 0.66;
+const SIZE: f32 = 0.29;
 /// Snout to tail root, in body units
 const LENGTH: f32 = 0.554;
 const NODES: usize = 24;
@@ -50,7 +52,7 @@ const NODES: usize = 24;
 const NODE_FROM: f32 = -0.12;
 const NODE_STEP: f32 = 0.08;
 /// Seconds for a turn of the head to reach the tail root
-const FOLLOW: f32 = 0.42;
+const FOLLOW: f32 = 0.75;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mode {
@@ -122,6 +124,8 @@ pub struct Betta {
     right: bool,
     mode: Mode,
     target: [f32; 3],
+    /// where it goes from there: in among the plants, by way of open water at the same depth
+    then: Option<[f32; 3]>,
     /// seconds since it set out for it
     since: f32,
     /// a bout of kicks (true) or a stop, and how long it still lasts
@@ -137,14 +141,20 @@ pub struct Betta {
     forage_in: f32,
     /// with nothing to do: whether it is resting or having a swim, and for how long yet
     lazy: (bool, f32),
+    /// seconds to its next dart, and what is left of one
+    dart_in: f32,
+    dart: f32,
+    /// seconds to the next time it flares for the sake of it; below 0, how long it has been at it
+    proud_in: f32,
+    /// how long it stays where it has got to
+    linger: f32,
     /// at the nest: trips yet to make; whether it carries air; seconds at this
     trips: u32,
     carries: bool,
     at_it: f32,
-    /// its nest, and every other bubble; seconds to the next one off the plants
+    /// its nest, and every other bubble; seconds to the next one out of the filter
     pub foam: Foam,
-    pearl_in: f32,
-    pearl: usize,
+    air: f32,
     /// for each thing in the tank it is seen across: whether it is behind it
     side: [Option<bool>; THINGS.len()],
     shown: f32,
@@ -187,6 +197,7 @@ impl Betta {
             right: true,
             mode: Mode::Patrol,
             target: [ASPECT * 0.6, 0.55, 0.3],
+            then: None,
             since: 0.0,
             going: false,
             bout: 0.6,
@@ -194,15 +205,18 @@ impl Betta {
             look: [0.0; 2],
             dwell: 0.0,
             air_in: 0.0,
-            nest_in: 14.0,
-            forage_in: 32.0,
+            nest_in: 48.0,
+            forage_in: 85.0,
             lazy: (true, 25.0),
+            dart_in: 13.0,
+            dart: 0.0,
+            proud_in: 24.0,
+            linger: 2.0,
             trips: 0,
             carries: false,
             at_it: 0.0,
             foam: Foam::new([NEST[0] * ASPECT, NEST[1]], surface(NEST[1]), 70, seed),
-            pearl_in: 1.0,
-            pearl: 12,
+            air: 1.0,
             side: [None; THINGS.len()],
             shown: 0.0,
             tail: 0.0,
@@ -222,7 +236,7 @@ impl Betta {
             look_in: 0.5,
             rng: seed | 1,
         };
-        b.air_in = 40.0 + 60.0 * b.rand();
+        b.air_in = 60.0 + 60.0 * b.rand();
         b
     }
 
@@ -259,21 +273,54 @@ impl Betta {
     /// the surface
     fn bounds(&self, view: [f32; 4], z: f32) -> [f32; 4] {
         let s = SIZE * scale(z);
-        let x0 = (view[0] + 0.30 * s).max(0.13 * z * ASPECT + 0.30 * s);
-        let x1 = (view[1] - 0.30 * s).min((1.0 - 0.07 * z) * ASPECT - 0.30 * s).max(x0);
+        let x0 = (view[0] + 0.30 * s).max(walls(z)[0] * ASPECT + 0.40 * s);
+        let x1 = (view[1] - 0.30 * s).min(walls(z)[1] * ASPECT - 0.40 * s).max(x0);
         let y0 = (ground(z) + 0.24 * s).max(view[2] + 0.28 * s);
         let y1 = (surface(z) - 0.24 * s).min(view[3] - 0.28 * s).max(y0);
         [x0, x1, y0, y1]
     }
 
     fn pick_target(&mut self, view: [f32; 4]) {
-        // any depth, the middle ones a little more; now and then up to the glass for a look out
-        let z = if self.rand() < 0.22 { 0.02 } else { 0.05 + 0.85 * (0.5 * self.rand() + 0.5 * self.rand()) };
-        let b = self.bounds(view, z);
-        // now and then mostly to or from the viewer rather than across
-        let x = if self.rand() < 0.3 { self.pos[0] + self.between(-0.18, 0.18) } else { self.between(b[0], b[1]) };
-        let y = b[2] + (b[3] - b[2]) * self.between(0.05, 1.0);
-        self.target = [x.clamp(b[0], b[1]), y, z];
+        // of a few places it takes the one that asks for the least turning: it goes on more often
+        // than back
+        let mut best = f32::MAX;
+        for _ in 0..5 {
+            let mut detour = 0.0;
+            let to = if self.rand() < 0.80 {
+                // in among the plants: beside one, just behind it or just before it
+                let t = &THINGS[(self.rand() * THINGS.len() as f32) as usize];
+                let behind = self.rand() < 0.75;
+                let z = (t.z + if behind { 0.03 } else { -0.03 }).clamp(0.02, 0.90);
+                // what it would have to go round first
+                detour = if (self.z > t.z) == behind { 0.0 } else { 0.7 };
+                if t.sway == 0.0 {
+                    detour += 0.4;
+                }
+                let [x0, x1, y0, y1] = t.bounds();
+                [self.between(x0, x1), y0 + (y1 - y0) * self.between(0.15, 0.80), z]
+            } else {
+                // or anywhere, now and then right up at the glass
+                let z = if self.rand() < 0.2 { 0.02 } else { self.between(0.05, 0.90) };
+                let b = self.bounds(view, z);
+                [self.between(b[0], b[1]), self.between(b[2], b[3]), z]
+            };
+            let b = self.bounds(view, to[2]);
+            let to = [to[0].clamp(b[0], b[1]), to[1].clamp(b[2], b[3]), to[2]];
+            let (dx, dz) = ((to[0] - self.pos[0]) / scale(to[2]), (to[2] - self.z) * DEPTH);
+            let turn = ((-dz).atan2(dx) - self.yaw.x + PI).rem_euclid(TAU) - PI;
+            let cost = detour + turn.abs() + if dx.hypot(dz) < 0.25 { 1.5 } else { 0.0 } + 1.2 * self.rand();
+            if cost < best {
+                best = cost;
+                self.target = to;
+                self.then = (detour > 0.6).then_some(to);
+            }
+        }
+        if let Some(to) = self.then {
+            let b = self.bounds(view, to[2]);
+            let x = (ASPECT * self.between(0.42, 0.52)).clamp(b[0], b[1]);
+            self.target = [x, (0.5 * (self.pos[1] + to[1])).max(0.42).clamp(b[2], b[3]), to[2]];
+        }
+        self.linger = self.between(0.8, 6.0);
         self.dwell = 0.0;
         self.since = 0.0;
     }
@@ -284,7 +331,8 @@ impl Betta {
         let (hx, hy) = ((0.50 * self.yaw.x.cos().abs() + 0.17) * s, 0.31 * s);
         let (mut lo, mut hi) = (0.0f32, 0.92f32);
         for (t, side) in THINGS.iter().zip(&mut self.side) {
-            let [x0, x1, y0, y1] = t.bounds();
+            let [.., y0, y1] = t.bounds();
+            let [x0, x1] = t.across(self.pos[1] - hy, self.pos[1] + hy);
             let over = self.pos[0] + hx > x0 && self.pos[0] - hx < x1 && self.pos[1] + hy > y0 && self.pos[1] - hy < y1;
             if !over {
                 *side = None;
@@ -305,21 +353,16 @@ impl Betta {
         for _ in 0..steps as u32 {
             self.step(dt / steps, mood, aspect);
         }
-        self.pearl_in -= dt;
-        if self.pearl_in < 0.0 {
-            // a leaf lets go of a bubble, or a string of them
-            self.pearl_in = if self.rand() < 0.6 { self.between(0.15, 0.5) } else { self.between(1.5, 5.0) };
-            if self.pearl_in > 1.5 {
-                self.pearl = (self.rand() * THINGS.len() as f32) as usize;
-            }
-            let t = &THINGS[self.pearl];
-            let [x0, x1, y0, y1] = t.bounds();
-            let y = y0 + (y1 - y0).min(0.5) * 0.7;
-            if t.sway > 0.0 && y < surface(t.z) {
-                self.foam.free([(x0 + x1) / 2.0, y], t.z - 0.01);
-            }
+        // the filter's air, a thin thread of it
+        self.air -= dt;
+        if self.air < 0.0 {
+            self.air = self.between(0.25, 0.9);
+            let [x, y, z] = outlet();
+            let x = x + self.between(-0.006, 0.006);
+            self.foam.free([x, y], z);
         }
-        self.foam.step(dt, surface);
+        let mouth = ((self.z - NEST[1]).abs() < 0.08).then(|| self.mouth());
+        self.foam.step(dt, mouth, surface);
     }
 
     fn step(&mut self, dt: f32, mood: Mood, aspect: f32) {
@@ -359,6 +402,7 @@ impl Betta {
             self.shown = 0.0;
             self.at_it = 0.0;
             self.since = 0.0;
+            self.then = None;
             match mode {
                 Mode::Patrol => self.pick_target(view),
                 Mode::Air => self.target = [self.pos[0] + ahead * 0.12, surface(self.z) - mouth(self.z)[1], self.z],
@@ -381,7 +425,7 @@ impl Betta {
             Mode::Alert => self.target = [FRONT[0] * ASPECT, FRONT[1], FRONT[2]],
             Mode::Nest => {
                 // air is taken a little to the back of the nest, and blown out right under it
-                let at = if self.carries { NEST[0] * ASPECT } else { NEST[0] * ASPECT - ahead * 0.07 };
+                let at = if self.carries { NEST[0] * ASPECT } else { NEST[0] * ASPECT - ahead * 0.05 };
                 let deep = if self.carries { 0.026 } else { 0.004 };
                 let m = mouth(NEST[1]);
                 self.target = [at - m[0], surface(NEST[1]) - deep - m[1], NEST[1]];
@@ -400,21 +444,26 @@ impl Betta {
         let level = to[0].hypot(to[2]);
         let far = level.hypot(to[1]);
         self.since += dt;
-        let arrived = far < if self.mode == Mode::Nest { 0.022 } else { 0.06 };
+        let arrived = far < if self.mode == Mode::Nest { 0.018 } else { 0.045 };
         if arrived {
             self.dwell += dt;
         }
+        let through = self.mode == Mode::Patrol && far < 0.12;
+        if let Some(to) = self.then.take_if(|_| through) {
+            self.target = to;
+            (self.since, self.dwell) = (0.0, 0.0);
+        }
         let mut mouthing = 0.0;
         match self.mode {
-            Mode::Patrol if arrived || self.dwell > 0.0 || self.since > 9.0 => {
-                if (self.dwell > 0.25 || self.since > 9.0) && !self.going {
+            Mode::Patrol if arrived || self.dwell > 0.0 || self.since > 22.0 => {
+                if (self.dwell > self.linger * (1.0 - 0.6 * busy) || self.since > 22.0) && !self.going {
                     self.pick_target(view);
                 }
             }
             Mode::Air => {
                 mouthing = if arrived && self.dwell < 0.45 { 1.0 } else { 0.0 };
-                if self.dwell > 0.8 {
-                    self.air_in = self.between(35.0, 90.0);
+                if self.dwell > 0.8 || self.since > 25.0 {
+                    self.air_in = self.between(60.0, 130.0);
                     self.mode = Mode::Rest; // re-decided next step
                     // a little of it gets away through the gills
                     for _ in 0..3 {
@@ -426,17 +475,17 @@ impl Betta {
             Mode::Forage => {
                 // a few nips, and a chew
                 mouthing = if arrived && (self.dwell * 1.7).fract() < 0.3 { 0.9 } else { 0.0 };
-                if self.dwell > 3.2 {
-                    self.forage_in = self.between(40.0, 100.0);
+                if self.dwell > 3.2 || self.since > 25.0 {
+                    self.forage_in = self.between(80.0, 180.0);
                     self.mode = Mode::Rest;
                 }
             }
-            Mode::Nest if far < 0.25 => {
+            Mode::Nest if far < 0.16 => {
                 self.at_it += dt;
                 if self.trips == 0 {
                     // done: it hangs underneath a while and looks it over
                     if self.at_it > 4.0 {
-                        self.nest_in = self.between(50.0, 120.0);
+                        self.nest_in = self.between(100.0, 220.0);
                         self.mode = Mode::Rest;
                     }
                 } else if arrived || self.at_it > 5.0 {
@@ -463,40 +512,78 @@ impl Betta {
             Mode::Alert if arrived => self.shown += dt,
             _ => {}
         }
-        // fits and starts
-        self.bout -= dt;
-        if self.bout <= 0.0 {
-            self.going = !self.going;
-            if self.going {
-                self.bout = self.between(0.45, 1.25);
-                self.push = self.between(0.65, 1.25);
-                self.look = [self.between(-0.22, 0.22), 0.0];
-            } else {
-                self.bout = match self.mode {
-                    Mode::Patrol => self.between(0.2, 1.1 - 0.5 * busy),
-                    Mode::Rest => self.between(1.5, 4.0),
-                    _ => self.between(0.3, 0.9),
-                };
-                // stopped, it looks about
-                let look = if self.rand() < 0.18 { self.between(0.7, 1.0) } else { self.between(-0.2, 0.5) };
-                self.look = [look, self.between(-0.22, 0.22)];
+        // a flare for its own reflection, a few seconds long, when nothing else is on
+        let free = matches!(self.mode, Mode::Patrol | Mode::Rest);
+        self.proud_in -= dt;
+        if !free {
+            self.proud_in = self.proud_in.max(8.0);
+        } else if self.proud_in < -5.5 {
+            self.proud_in = self.between(35.0, 90.0);
+        }
+        let proud = self.proud_in < 0.0;
+        // a dart: straight ahead, as far as there is room
+        self.dart_in -= dt;
+        self.dart -= dt;
+        if self.dart_in < 0.0 && self.mode == Mode::Patrol && !proud {
+            let ahead = [self.yaw.x.cos(), -self.yaw.x.sin()];
+            let room = if ahead[0] > 0.0 { b[1] - self.pos[0] } else { self.pos[0] - b[0] };
+            if ahead[0].abs() > 0.6 && room > 0.40 {
+                self.dart_in = self.between(16.0, 45.0) * (1.0 - 0.4 * busy);
+                self.dart = self.between(0.35, 0.65);
+                let go = (room - 0.05).min(0.8);
+                self.target[0] = self.pos[0] + go * ahead[0].signum();
+                self.target[2] = (self.z + go * ahead[1] / DEPTH).clamp(0.02, 0.9);
+                self.target[1] = self.pos[1] + self.between(-0.12, 0.12);
+                (self.since, self.dwell, self.then) = (0.0, 0.0, None);
+                (self.going, self.bout, self.push) = (true, self.dart, 5.0);
+                self.look = [0.0; 2];
             }
         }
+        let darting = self.dart > 0.0;
+
+        // it drifts, and it stops
+        self.bout -= dt;
+        if self.bout <= 0.0 {
+            self.going = !self.going && !proud;
+            if self.going {
+                self.bout = self.between(1.6, 4.2);
+                self.push = self.between(0.6, 0.95);
+                self.look = [self.between(-0.15, 0.15), 0.0];
+            } else {
+                self.bout = match self.mode {
+                    Mode::Patrol => self.between(0.8, 3.4 - 1.4 * busy),
+                    Mode::Rest => self.between(3.0, 8.0),
+                    _ => self.between(0.5, 1.4),
+                };
+                // stopped, it looks about, mostly with its eyes
+                let look = if self.rand() < 0.15 { self.between(0.5, 0.9) } else { self.between(-0.10, 0.25) };
+                self.look = [look, self.between(-0.16, 0.16)];
+            }
+        }
+        if proud && !darting {
+            self.going = false;
+        }
         let resting = self.mode == Mode::Rest && arrived;
-        let flaring = self.mode == Mode::Alert && arrived;
+        let alarmed = self.mode == Mode::Alert && arrived;
+        let flaring = alarmed || proud;
         let gulping = self.mode == Mode::Air && far < 0.12;
-        let nesting = self.mode == Mode::Nest && far < 0.25;
+        let nesting = self.mode == Mode::Nest && far < 0.16;
+        // the last bit it does with its breast fins
+        let fine_work = nesting || gulping || (self.mode == Mode::Forage && far < 0.08);
 
         // which way to head: round to where it's going, over whichever shoulder is nearer
-        let mut want = if flaring {
+        let mut want = if alarmed {
             // one side, half round to the glass, the other side, and half round again
-            let k = self.shown / 3.2;
+            let k = self.shown / 5.5;
             [0.50, 1.20, PI - 0.50, PI - 1.20][k as usize % 4]
         } else if resting {
             PI - 0.45
         } else if gulping || nesting {
             if self.right { SLANT } else { PI - SLANT }
-        } else if level > 0.05 {
+        } else if proud {
+            // broadside on, or nearly: that is what it is for
+            if self.right { 0.45 } else { PI - 0.45 }
+        } else if level > 0.07 {
             (-to[2]).atan2(to[0])
         } else {
             self.course
@@ -519,12 +606,14 @@ impl Betta {
         // and each beat of the tail waggles it, head one way, tail the other
         let waggle = 0.0085 * (self.reach - 9.0).max(0.0) * self.tail.sin();
         let (was, mut yaw) = (self.yaw.x, self.yaw);
-        yaw.step(want + rock + waggle, 4.2, 0.85, dt);
-        yaw.v = yaw.v.clamp(-3.6, 3.6);
+        // it comes about at its ease; only a dart or an alarm makes it quick
+        let (stiff, most) = if darting || (self.mode == Mode::Alert && !arrived) { (3.6, 2.6) } else { (1.9, 0.95) };
+        yaw.step(want + rock + waggle, stiff, 0.95, dt);
+        yaw.v = yaw.v.clamp(-most, most);
         yaw.x = was + yaw.v * dt;
         self.yaw = yaw;
         self.past.push_front((self.clock, yaw.x));
-        while self.past.back().is_some_and(|p| p.0 < self.clock - 1.2) {
+        while self.past.back().is_some_and(|p| p.0 < self.clock - 1.5) {
             self.past.pop_back();
         }
         let (sin, cos) = yaw.x.sin_cos();
@@ -532,21 +621,30 @@ impl Betta {
         // kicks: a few to a bout, each a surge
         let aligned = (1.0 - (want - yaw.x).abs() * 0.7).clamp(0.0, 1.0);
         let pace = match self.mode {
-            Mode::Patrol => 0.30 + 0.13 * busy,
-            Mode::Rest => 0.17,
-            Mode::Alert => 0.38,
-            Mode::Air | Mode::Nest | Mode::Forage => 0.25,
+            Mode::Patrol => 0.13 + 0.03 * busy,
+            Mode::Rest => 0.10,
+            Mode::Alert => 0.24,
+            Mode::Air | Mode::Nest | Mode::Forage => 0.13,
         };
         let near = (far / 0.16).clamp(0.0, 1.0);
-        let kick = if self.going && !arrived && !nesting { self.push * near * (0.25 + 0.75 * aligned) } else { 0.0 };
+        let kick = if self.going && !arrived && !fine_work { self.push * near * (0.25 + 0.75 * aligned) } else { 0.0 };
         let surge = 0.55 + 0.9 * self.tail.sin().powi(2);
-        self.speed += (kick * pace * surge - self.speed) * ease(if kick > 0.0 { 5.0 } else { 1.9 });
+        self.speed += (kick * pace * surge - self.speed)
+            * ease(if darting {
+                9.0
+            } else if kick > 0.0 {
+                2.6
+            } else {
+                1.3
+            });
 
         // nose up or down with where it's going, or to look at something
-        let climb = to[1].atan2(level + 0.06).clamp(-0.42, 0.42);
+        // seen end on, a steep slant looks like standing on its tail
+        let steep = 0.35 + 0.45 * cos.abs();
+        let climb = to[1].atan2(level + 0.04).clamp(-steep, steep);
         let nose = if gulping || nesting {
             REACH_UP
-        } else if self.mode == Mode::Forage && far < 0.12 {
+        } else if self.mode == Mode::Forage && far < 0.08 {
             -REACH_UP - 0.10 * mouthing
         } else if resting {
             0.10
@@ -557,14 +655,14 @@ impl Betta {
         } else {
             self.look[1]
         };
-        self.pitch.step(nose, 5.0, 0.8, dt);
+        self.pitch.step(nose, if self.mode == Mode::Forage { 4.5 } else { 2.4 }, 0.9, dt);
 
         // the breast fins hold it up and scull it the last bit, and it bobs with their strokes
         let work = (self.oar[0] + self.oar[1]) / 2.0;
         let still = if resting { 0.15 } else { 1.0 };
-        let bob = 0.022 * work * self.stroke[0].cos() + 0.006 * still * (self.clock * 1.3).sin();
-        let fine = if nesting { 0.075 } else { 0.022 };
-        self.lift += ((to[1] * 1.4).clamp(-0.07, 0.07) + bob - self.lift) * ease(3.0);
+        let bob = 0.012 * work * self.stroke[0].cos() + 0.004 * still * (self.clock * 1.3).sin();
+        let fine = if fine_work { 0.060 } else { 0.016 };
+        self.lift += ((to[1] * 1.4).clamp(-0.045, 0.045) + bob - self.lift) * ease(3.0);
         let beat = 1.0 + 0.5 * work * self.stroke[0].sin();
         let scull = (to[0] * 1.4).clamp(-fine, fine) * beat;
         let back = (to[2] * 1.4).clamp(-fine, fine) * beat;
@@ -578,10 +676,10 @@ impl Betta {
         self.pos[1] = (self.pos[1] + self.vel[1] * dt + (self.pos[1] - EYE[1]) * shrink).clamp(b[2], top);
 
         // the tail beats quicker and wider with effort, and idles otherwise
-        let effort = kick.min(1.3);
-        self.tail = (self.tail + TAU * dt * (0.6 + 2.6 * effort + 1.2 * self.speed)) % (TAU * 64.0);
-        let turning = (yaw.v.abs() / 4.0).min(1.0);
-        self.reach += (9.0 + 84.0 * effort + 20.0 * turning - self.reach) * ease(5.0);
+        let effort = kick.min(2.0);
+        self.tail = (self.tail + TAU * dt * (0.6 + 1.9 * effort + 1.2 * self.speed)) % (TAU * 64.0);
+        let turning = (yaw.v.abs() / 1.5).min(1.0);
+        self.reach += (9.0 + 84.0 * effort.min(1.3) + 14.0 * turning - self.reach) * ease(5.0);
         self.drift = (self.drift
             + TAU * dt * (if resting { 0.14 } else { 0.30 } + 0.5 * self.speed + 0.30 * turning + 0.35 * self.flare))
             % (TAU * 1000.0);
@@ -592,18 +690,18 @@ impl Betta {
         // only to flare, or now and then just to stretch
         self.show_in -= dt;
         if self.show_in < 0.0 && (self.going || self.show_in < -2.2) {
-            self.show_in = if self.show_in < -0.6 { self.between(9.0, 22.0) } else { 0.01 };
+            self.show_in = if self.show_in < -0.6 { self.between(14.0, 32.0) } else { 0.01 };
         }
         let loose = if self.show_in < 0.0 { 0.12 } else { 0.72 };
-        let fold = (loose + (self.speed * 1.2).min(0.26) - 0.55 * turning).max(0.0) * (1.0 - self.flare);
+        let fold = (loose + (self.speed * 2.2).min(0.26) - 0.55 * turning).max(0.0) * (1.0 - self.flare);
         self.fold.step(fold, 3.6, 0.6, dt);
-        self.swing.step((-yaw.v * 0.34).clamp(-1.0, 1.0), 4.6, 0.32, dt);
+        self.swing.step((-yaw.v * 0.62).clamp(-1.0, 1.0), 4.6, 0.32, dt);
 
         // the breast fins: along its sides while the tail drives; out to brake when it stops; the
         // outer one pulls it round a turn; easy strokes to hold its place; still when it rests
-        let brake = if self.going { 0.0 } else { smoothstep(0.03, 0.12, self.speed) };
+        let brake = if self.going { 0.0 } else { smoothstep(0.05, 0.18, self.speed) };
         let hold =
-            if resting || self.speed > 0.06 { 0.0 } else { 0.22 + 4.0 * (scull.abs() + self.lift.abs()).min(0.10) };
+            if resting || self.speed > 0.05 { 0.0 } else { 0.22 + 4.0 * (scull.abs() + self.lift.abs()).min(0.10) };
         for i in 0..2 {
             let outer = if (yaw.v > 0.0) == (i == 0) { 0.75 } else { 0.10 };
             let to = (1.0 - kick.min(1.0)) * hold.max(0.8 * brake).max(outer * smoothstep(0.25, 0.8, turning));
@@ -728,6 +826,7 @@ mod tests {
             let mut b = Betta::new(12345);
             let view = Betta::view(aspect);
             let (mut moved, mut nested) = (0.0f32, 0.0f32);
+            let (mut turned, mut quick, mut fast, mut among, mut slanted) = (0.0f32, 0u32, 0.0f32, 0u32, 0u32);
             let (mut sides, mut slants, mut depths) = ([None; THINGS.len()], [0u32; 2], [1.0f32, 0.0]);
             for step in 0..20000 {
                 let mood = match step / 5000 {
@@ -752,6 +851,11 @@ mod tests {
                 slants[1] += away as u32;
                 depths = [b.z.min(depths[0]), b.z.max(depths[1])];
                 if step < 5000 {
+                    turned += b.yaw.v.abs() / 30.0;
+                    quick += (b.speed > 0.25) as u32;
+                    fast = fast.max(b.speed);
+                    among += b.side.contains(&Some(true)) as u32;
+                    slanted += (b.speed > 0.05 && b.pitch.x.abs() > 0.25) as u32;
                     nested = nested.max(b.foam.nest() as f32);
                     moved += b.vel[0].abs() / 30.0;
                 }
@@ -759,10 +863,17 @@ mod tests {
                     assert!(b.flare > 0.9);
                 }
             }
+            println!(
+                "{aspect:.2}: turned {turned:.0}, quick {quick}, top {fast:.2}, among {among}, slanted {slanted}, moved {moved:.1}, {slants:?}, nest {nested}"
+            );
             assert!(slants.iter().all(|&n| n > 600), "always from the side: {slants:?}");
+            // mostly at its ease, with a dart now and then
+            assert!(turned / 166.0 < 0.40, "restless: {turned}");
+            assert!(aspect < 1.0 || (quick > 10 && quick < 500 && fast > 0.4), "darts: {quick}, {fast}");
+            assert!(among > 1500, "never in among the plants: {among}");
             assert!(depths[1] - depths[0] > 0.5, "one depth: {depths:?}");
             assert!(view[3] < surface(NEST[1]) || nested > 72.0, "no nest: {nested}");
-            assert!(aspect < 1.0 || moved > 5.0, "hardly moved: {moved}");
+            assert!(aspect < 1.0 || moved > 2.5, "hardly moved: {moved}");
         }
     }
 }

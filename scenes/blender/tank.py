@@ -4,8 +4,8 @@ all that stands in the tank, every leaf, stalk and stone cut out on its own.
   python3 scenes/blender/tank.py PICTURES OUT_DIR PIECES.rs     # needs numpy and Pillow
 
 PICTURES has room_{winter,spring,summer,autumn}.png (one picture, edited so that only the view
-through the window differs) and, on flat blue or green, leaves.png, bamboo.png, stems.png and
-lantern.png. Writes OUT_DIR/*.png for pack.sh, and where each piece is on the sheet to PIECES.rs.
+through the window differs) and, on flat blue or green, leaves.png, bamboo.png, stems.png,
+lantern.png and gear.png. Writes OUT_DIR/*.png for pack.sh, and where each piece is on the sheet to PIECES.rs.
 """
 import sys
 import numpy as np
@@ -115,7 +115,7 @@ def take(picture, names, c, height, whole=False):
         y0, y1 = (0, H) if whole else (rows[0], rows[-1] + 1)
         x0, x1 = max(cols[0] - 3, 0), min(cols[-1] + 4, W)
         # of two kinds in one picture, the taller comes first
-        name = list(names)[0 if y1 - y0 > H * 0.4 or len(names) == 1 else 1]
+        name = list(names)[len(counts) if len(names) > 2 else 0 if y1 - y0 > H * 0.4 or len(names) == 1 else 1]
         counts[name] = counts.get(name, 0) + 1
         p = image(np.dstack([bleed(rgb[y0:y1, x0:x1], cut[y0:y1, x0:x1]), cut[y0:y1, x0:x1]]))
         k = min(height / H, 1.0)
@@ -128,6 +128,9 @@ take("bamboo", {"BAMBOO": 6}, 2, 1300, whole=True)
 take("leaves", {"LEAF": 8}, 2, 1200)
 take("stems", {"HORNWORT": 4, "BUSH": 4}, 2, 1200)
 take("lantern", {"LANTERN": 1}, 1, 1100)
+# left to right, one of each: fallen leaves are of Indian almond, for soft brown water
+gear = ("FILTER", "HEATER", "THERMOMETER", "ALMOND_1", "ALMOND_2", "FALLEN_1", "FALLEN_2")
+take("gear", dict.fromkeys(gear, 1), 2, 1300)
 
 # onto the sheet, in shelves, tallest first
 sheet = Image.new("RGBA", SHEET)

@@ -27,6 +27,12 @@ pub fn surface(z: f32) -> f32 {
     0.912 - 0.131 * (1.0 - scale(z)) / (1.0 - scale(1.0))
 }
 
+/// Where the side glasses are at this depth, 0..1 across the backdrop
+pub fn walls(z: f32) -> [f32; 2] {
+    let k = (1.0 - scale(z)) / (1.0 - scale(1.0));
+    [0.018 + 0.125 * k, 1.050 - 0.120 * k]
+}
+
 pub struct Thing {
     pub piece: Piece,
     /// Its foot, 0..1 across the backdrop
@@ -55,32 +61,40 @@ const fn bush(piece: Piece, x: f32, z: f32, h: f32) -> Thing {
     Thing { up: -0.17 * h, ..thing(piece, x, z, h, 0.0, 0.35) }
 }
 
+/// What does not move
+const fn gear(piece: Piece, x: f32, z: f32, h: f32, up: f32) -> Thing {
+    Thing { up, ..thing(piece, x, z, h, 0.0, 0.0) }
+}
+
 const fn flipped(t: Thing) -> Thing {
     Thing { flip: true, ..t }
 }
 
+/// The filter: its depth
+const FILTER_Z: f32 = 0.80;
+
 /// Everything in the tank, its roots under the sand. The middle is left open, for the betta to come and go
-pub const THINGS: [Thing; 38] = [
+pub const THINGS: [Thing; 46] = [
     // feathery stems along the back
-    thing(p::HORNWORT_1, 0.180, 0.93, 0.78, 0.05, 1.0),
+    thing(p::HORNWORT_1, 0.205, 0.93, 0.78, 0.05, 1.0),
     thing(p::HORNWORT_2, 0.245, 0.88, 0.66, -0.04, 1.0),
     flipped(thing(p::HORNWORT_3, 0.315, 0.95, 0.72, 0.03, 1.0)),
     flipped(thing(p::HORNWORT_1, 0.735, 0.95, 0.62, 0.02, 1.0)),
-    thing(p::HORNWORT_4, 0.860, 0.92, 0.82, -0.05, 1.0),
-    flipped(thing(p::HORNWORT_2, 0.905, 0.86, 0.70, 0.06, 1.0)),
+    thing(p::HORNWORT_4, 0.815, 0.92, 0.82, -0.05, 1.0),
+    flipped(thing(p::HORNWORT_2, 0.850, 0.86, 0.70, 0.06, 1.0)),
     // bamboo, from the sand up through the surface
     stalk(p::BAMBOO_1, 0.205, 0.78, 1.50, 0.01),
     stalk(p::BAMBOO_2, 0.395, 0.84, 1.55, -0.012),
     stalk(p::BAMBOO_3, 0.565, 0.66, 1.42, 0.012),
     stalk(p::BAMBOO_4, 0.875, 0.74, 1.48, -0.02),
-    stalk(p::BAMBOO_5, 0.110, 0.52, 1.32, 0.035),
+    stalk(p::BAMBOO_5, 0.140, 0.52, 1.32, 0.035),
     stalk(p::BAMBOO_6, 0.945, 0.40, 1.24, -0.035),
     // the fern, leaf by leaf, fanning out from one foot
     thing(p::LEAF_2, 0.272, 0.72, 0.80, 0.04, 0.8),
     flipped(thing(p::LEAF_7, 0.280, 0.69, 0.74, 0.30, 0.8)),
     thing(p::LEAF_3, 0.262, 0.66, 0.68, -0.24, 0.7),
     flipped(thing(p::LEAF_4, 0.285, 0.62, 0.62, 0.52, 0.8)),
-    thing(p::LEAF_5, 0.255, 0.60, 0.60, -0.55, 0.8),
+    thing(p::LEAF_5, 0.264, 0.60, 0.57, -0.48, 0.8),
     thing(p::LEAF_7, 0.268, 0.56, 0.66, -0.08, 0.9),
     flipped(thing(p::LEAF_6, 0.280, 0.52, 0.56, 0.20, 0.7)),
     thing(p::LEAF_4, 0.262, 0.48, 0.48, -0.36, 0.8),
@@ -96,23 +110,51 @@ pub const THINGS: [Thing; 38] = [
     bush(p::BUSH_1, 0.395, 0.56, 0.27),
     bush(p::BUSH_2, 0.625, 0.36, 0.25),
     flipped(bush(p::BUSH_3, 0.820, 0.33, 0.30)),
-    bush(p::BUSH_4, 0.165, 0.30, 0.30),
+    bush(p::BUSH_4, 0.195, 0.30, 0.29),
     flipped(bush(p::BUSH_1, 0.885, 0.24, 0.32)),
-    bush(p::BUSH_2, 0.105, 0.20, 0.30),
+    bush(p::BUSH_2, 0.150, 0.20, 0.28),
     flipped(bush(p::BUSH_4, 0.470, 0.90, 0.26)),
     bush(p::BUSH_3, 0.640, 0.92, 0.28),
+    // what keeps the water clean and warm, along the back
+    gear(p::FILTER, 0.893, FILTER_Z, 0.68, -0.012),
+    gear(p::HEATER, 0.462, 0.965, 0.60, 0.13),
+    gear(p::THERMOMETER, 0.522, 0.970, 0.40, 0.46),
+    // leaves of Indian almond, fallen on the sand, and two that lean on the bamboo
+    // and the lantern
+    gear(p::FALLEN_1, 0.500, 0.30, 0.070, -0.004),
+    flipped(gear(p::FALLEN_2, 0.350, 0.17, 0.066, -0.004)),
+    flipped(gear(p::FALLEN_1, 0.560, 0.80, 0.075, -0.004)),
+    thing(p::ALMOND_2, 0.535, 0.70, 0.27, 0.42, 0.25),
+    thing(p::ALMOND_1, 0.672, 0.43, 0.22, -0.50, 0.25),
     // right at the front glass, in the corners
-    thing(p::LEAF_2, 0.012, 0.07, 0.60, 0.10, 0.8),
-    flipped(thing(p::LEAF_4, 0.022, 0.11, 0.42, 0.42, 0.8)),
+    thing(p::LEAF_2, 0.080, 0.09, 0.54, 0.05, 0.8),
+    flipped(thing(p::LEAF_4, 0.095, 0.13, 0.38, 0.36, 0.8)),
     thing(p::LEAF_7, 0.992, 0.05, 0.54, -0.12, 0.8),
     flipped(thing(p::LEAF_1, 0.980, 0.10, 0.34, -0.45, 0.8)),
 ];
+
+/// Where the filter lets its air out: x, y, depth
+pub fn outlet() -> [f32; 3] {
+    let t = THINGS.iter().find(|t| t.z == FILTER_Z).expect("a filter");
+    let [x, y, _, h] = t.rect();
+    [x, y + h, t.z - 0.005]
+}
 
 impl Thing {
     /// Foot x, foot y, width, height on the backdrop
     pub fn rect(&self) -> [f32; 4] {
         let s = scale(self.z);
         [self.x * ASPECT, ground(self.z) + self.up * s, self.h * self.piece.aspect * self.wide * s, self.h * s]
+    }
+
+    /// How far across it reaches between these two heights, swaying
+    pub fn across(&self, low: f32, high: f32) -> [f32; 2] {
+        let [x, y, w, _] = self.rect();
+        let [b0, b1, y0, y1] = self.bounds();
+        let at = |v: f32| x + (v.clamp(y0, y1) - y) * self.lean.tan();
+        let (a, b) = (at(low), at(high));
+        let room = 0.40 * w + 0.03 * self.sway;
+        [(a.min(b) - room).max(b0), (a.max(b) + room).min(b1)]
     }
 
     /// The box it keeps to, swaying: x0, x1, y0, y1
@@ -164,7 +206,9 @@ pub fn quads(b: &Betta) -> Vec<Quad> {
             // no two alike, and darker in among the others
             extra: [t.lean, surface(t.z), 1.04 - 0.24 * t.z - 0.13 * ((i * 7) % 5) as f32 / 4.0, ground(t.z)],
         });
-        out.push(shadow(r[0], t.z, (r[2] * 1.15).clamp(0.09, 0.40), 0.40));
+        if t.up < 0.05 {
+            out.push(shadow(r[0], t.z, (r[2] * 1.15).clamp(0.09, 0.40), 0.40));
+        }
     }
     let [x, y, size, z] = b.place();
     let high = ((y - ground(z)) / 0.6).clamp(0.0, 1.0);
@@ -209,5 +253,24 @@ pub fn season(name: &str) -> usize {
             // months since 1 January 1970, near enough; December to February is winter
             (((days / 30.436875) as usize + 1) / 3) % 4
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_is_inside_the_glass() {
+        let out: Vec<_> = THINGS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let ([x0, x1, ..], [left, right]) = (t.bounds(), walls(t.z));
+                (x0 < left * ASPECT || x1 > right * ASPECT)
+                    .then(|| format!("{i}: {:.3}..{:.3} of {left:.3}..{right:.3}", x0 / ASPECT, x1 / ASPECT))
+            })
+            .collect();
+        assert!(out.is_empty(), "{out:#?}");
     }
 }

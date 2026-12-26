@@ -309,7 +309,7 @@ impl FishRes {
 
     /// A picture as sharp as the betta gets on a screen this many pixels high
     fn target(device: &wgpu::Device, screen: u32) -> FishTarget {
-        let w = (screen as f32 * 0.84).clamp(300.0, 1792.0) as u32;
+        let w = (screen as f32 * 0.54).clamp(300.0, 1344.0) as u32;
         let make = |format, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {

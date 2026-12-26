@@ -1,9 +1,13 @@
-//! Bubbles in the aquarium: those that rise from the plants and the betta's mouth, and the raft
-//! of foam that is its nest. Each is a small float: it rises, wobbles, and at the surface jostles
-//! its neighbours for room until it bursts.
+//! Bubbles in the aquarium: those that rise from the filter and the betta's mouth, and the raft
+//! of foam that is its nest. Each is a small float: it rises, wobbles, and at the surface makes
+//! room among its neighbours. A nest left alone lies still; it stirs when the betta touches it or
+//! adds to it, and settles again.
 
 /// The most bubbles in a nest
 pub const NEST_MAX: usize = 130;
+
+/// How long the nest takes to come to rest
+const SETTLE: f32 = 1.6;
 
 #[derive(Clone, Copy)]
 pub struct Bubble {
@@ -23,20 +27,24 @@ pub struct Foam {
     pub bubbles: Vec<Bubble>,
     /// where the nest is: x, depth
     home: [f32; 2],
+    /// seconds until the nest lies still again
+    awake: f32,
     rng: u32,
 }
 
 impl Foam {
     pub fn new(home: [f32; 2], line: f32, count: usize, seed: u32) -> Self {
-        let mut f = Foam { bubbles: Vec::new(), home, rng: seed | 1 };
+        let mut f = Foam { bubbles: Vec::new(), home, awake: 0.0, rng: seed | 1 };
         for _ in 0..count {
             let x = home[0] + (f.rand() - 0.5) * 0.12;
             let y = line - 0.02 * f.rand();
             f.add([x, y], home[1], true);
         }
         for _ in 0..200 {
-            f.step(1.0 / 30.0, |_| line);
+            f.awake = SETTLE;
+            f.step(1.0 / 30.0, None, |_| line);
         }
+        f.awake = 0.0;
         f
     }
 
@@ -51,7 +59,7 @@ impl Foam {
         let k = self.rand();
         // many small ones, few big
         let r = if nest { 0.0038 + 0.0092 * k * k } else { 0.0014 + 0.0032 * k * k };
-        let left = if nest { 120.0 + 400.0 * self.rand() } else { 0.4 + 2.0 * self.rand() };
+        let left = if nest { 500.0 + 1500.0 * self.rand() } else { 0.4 + 2.0 * self.rand() };
         let (phase, side) = (self.rand() * std::f32::consts::TAU, self.rand() - 0.5);
         let z = z + if nest { side * 0.03 } else { 0.0 };
         self.bubbles.push(Bubble { at, z, r, nest, v: [side * 0.06, 0.02], age: 0.0, left, phase });
@@ -67,18 +75,34 @@ impl Foam {
             if self.nest() < NEST_MAX {
                 let at = [mouth[0] + (self.rand() - 0.5) * 0.02, mouth[1] - 0.012 * self.rand()];
                 self.add(at, z, true);
+                self.awake = SETTLE;
             }
         }
     }
 
-    /// A loose bubble: from a leaf, or what escapes the betta after a gulp
+    /// A loose bubble: from the filter, or what escapes the betta after a gulp
     pub fn free(&mut self, at: [f32; 2], z: f32) {
         self.add(at, z, false);
     }
 
-    pub fn step(&mut self, dt: f32, line: impl Fn(f32) -> f32) {
+    /// mouth: where the betta's is, if it is near enough in depth to touch the nest
+    pub fn step(&mut self, dt: f32, mouth: Option<[f32; 2]>, line: impl Fn(f32) -> f32) {
         let home = self.home[0];
+        if let Some(m) = mouth {
+            let touch = |b: &Bubble| b.nest && (b.at[0] - m[0]).hypot(b.at[1] - m[1]) < b.r + 0.006;
+            if self.bubbles.iter().any(touch) {
+                self.awake = SETTLE;
+            }
+        }
+        self.awake = (self.awake - dt).max(0.0);
+        // it comes to rest softly
+        let loose = (self.awake / (0.6 * SETTLE)).min(1.0);
         for b in &mut self.bubbles {
+            if b.nest && loose == 0.0 {
+                b.left -= dt;
+                continue;
+            }
+            let (life, dt) = (dt, if b.nest { dt * loose } else { dt });
             b.age += dt;
             let top = line(b.z) - b.r * 0.55;
             // up as fast as its size lets it, on a wobbling path
@@ -92,11 +116,11 @@ impl Foam {
             b.at[0] += b.v[0] * dt;
             b.at[1] = (b.at[1] + b.v[1] * dt).min(top);
             if near < 1.0 {
-                b.left -= dt;
+                b.left -= life;
             }
         }
         // they make room for each other, though being round and in depth they overlap a little
-        for _ in 0..3 {
+        for _ in 0..if loose > 0.0 { 3 } else { 0 } {
             for i in 0..self.bubbles.len() {
                 for j in 0..i {
                     let (a, b) = (self.bubbles[i], self.bubbles[j]);
@@ -107,7 +131,7 @@ impl Foam {
                     let want = 0.60 * (a.r + b.r);
                     let far = d[0].hypot(d[1]).max(1e-5);
                     if far < want {
-                        let push = 0.4 * (want - far) / far;
+                        let push = 0.4 * loose * (want - far) / far;
                         self.bubbles[i].at = [a.at[0] + d[0] * push, a.at[1] + d[1] * push];
                         self.bubbles[j].at = [b.at[0] - d[0] * push, b.at[1] - d[1] * push];
                     }
@@ -131,8 +155,15 @@ mod tests {
         f.blow([0.9, 0.84], 0.3, 6);
         f.free([0.5, 0.3], 0.6);
         for _ in 0..600 {
-            f.step(1.0 / 30.0, |_| 0.87);
+            f.step(1.0 / 30.0, None, |_| 0.87);
         }
+        let at = |f: &Foam| f.bubbles.iter().map(|b| b.at).collect::<Vec<_>>();
+        let still = at(&f);
+        f.step(1.0 / 30.0, None, |_| 0.87);
+        assert_eq!(still, at(&f), "it never lies still");
+        let m = still[0];
+        f.step(1.0 / 30.0, Some(m), |_| 0.87);
+        assert!(f.awake > 1.0, "it does not feel the betta");
         assert!(f.nest() > 25 && f.bubbles.len() == f.nest(), "{} {}", f.nest(), f.bubbles.len());
         assert!(f.bubbles.iter().all(|b| b.at[1] < 0.87 && b.at[1] > 0.78 && (b.at[0] - 0.9).abs() < 0.2));
     }

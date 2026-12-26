@@ -8,26 +8,33 @@ pub struct Piece {
     pub aspect: f32,
 }
 
+pub const ALMOND_1: Piece = Piece { uv: [0.18384, 0.64648, 0.24146, 0.85938], aspect: 0.5413 };
+pub const ALMOND_2: Piece = Piece { uv: [0.24536, 0.64648, 0.30151, 0.85791], aspect: 0.5312 };
 pub const BAMBOO_1: Piece = Piece { uv: [0.00195, 0.00391, 0.03247, 0.63867], aspect: 0.0962 };
 pub const BAMBOO_2: Piece = Piece { uv: [0.03638, 0.00391, 0.06567, 0.63867], aspect: 0.0923 };
 pub const BAMBOO_3: Piece = Piece { uv: [0.06958, 0.00391, 0.09790, 0.63867], aspect: 0.0892 };
 pub const BAMBOO_4: Piece = Piece { uv: [0.10181, 0.00391, 0.13159, 0.63867], aspect: 0.0938 };
 pub const BAMBOO_5: Piece = Piece { uv: [0.13550, 0.00391, 0.16650, 0.63867], aspect: 0.0977 };
 pub const BAMBOO_6: Piece = Piece { uv: [0.17041, 0.00391, 0.20361, 0.63867], aspect: 0.1046 };
-pub const BUSH_1: Piece = Piece { uv: [0.13965, 0.64648, 0.20850, 0.77490], aspect: 1.0722 };
-pub const BUSH_2: Piece = Piece { uv: [0.29272, 0.64648, 0.36792, 0.76807], aspect: 1.2369 };
-pub const BUSH_3: Piece = Piece { uv: [0.06909, 0.64648, 0.13574, 0.77783], aspect: 1.0149 };
-pub const BUSH_4: Piece = Piece { uv: [0.21240, 0.64648, 0.28882, 0.76953], aspect: 1.2421 };
+pub const BUSH_1: Piece = Piece { uv: [0.37598, 0.64648, 0.44482, 0.77490], aspect: 1.0722 };
+pub const BUSH_2: Piece = Piece { uv: [0.52905, 0.64648, 0.60425, 0.76807], aspect: 1.2369 };
+pub const BUSH_3: Piece = Piece { uv: [0.30542, 0.64648, 0.37207, 0.77783], aspect: 1.0149 };
+pub const BUSH_4: Piece = Piece { uv: [0.44873, 0.64648, 0.52515, 0.76953], aspect: 1.2421 };
+pub const FALLEN_1: Piece = Piece { uv: [0.60815, 0.64648, 0.70215, 0.69971], aspect: 3.5321 };
+pub const FALLEN_2: Piece = Piece { uv: [0.70605, 0.64648, 0.79346, 0.69580], aspect: 3.5446 };
+pub const FILTER: Piece = Piece { uv: [0.10303, 0.64648, 0.15308, 0.87158], aspect: 0.4447 };
+pub const HEATER: Piece = Piece { uv: [0.00195, 0.64648, 0.03198, 0.93555], aspect: 0.2078 };
 pub const HORNWORT_1: Piece = Piece { uv: [0.77148, 0.00391, 0.84424, 0.37061], aspect: 0.3968 };
 pub const HORNWORT_2: Piece = Piece { uv: [0.61426, 0.00391, 0.68896, 0.37158], aspect: 0.4064 };
 pub const HORNWORT_3: Piece = Piece { uv: [0.53613, 0.00391, 0.61035, 0.37256], aspect: 0.4026 };
 pub const HORNWORT_4: Piece = Piece { uv: [0.69287, 0.00391, 0.76758, 0.37158], aspect: 0.4064 };
 pub const LANTERN: Piece = Piece { uv: [0.20752, 0.00391, 0.32861, 0.44580], aspect: 0.5481 };
-pub const LEAF_1: Piece = Piece { uv: [0.03687, 0.64648, 0.06519, 0.87744], aspect: 0.2452 };
+pub const LEAF_1: Piece = Piece { uv: [0.07080, 0.64648, 0.09912, 0.87744], aspect: 0.2452 };
 pub const LEAF_2: Piece = Piece { uv: [0.33252, 0.00391, 0.36572, 0.42725], aspect: 0.1569 };
 pub const LEAF_3: Piece = Piece { uv: [0.36963, 0.00391, 0.42822, 0.41797], aspect: 0.2830 };
 pub const LEAF_4: Piece = Piece { uv: [0.91162, 0.00391, 0.97119, 0.35205], aspect: 0.3422 };
 pub const LEAF_5: Piece = Piece { uv: [0.84814, 0.00391, 0.90771, 0.36230], aspect: 0.3324 };
 pub const LEAF_6: Piece = Piece { uv: [0.43213, 0.00391, 0.49121, 0.41797], aspect: 0.2854 };
 pub const LEAF_7: Piece = Piece { uv: [0.49512, 0.00391, 0.53223, 0.39941], aspect: 0.1877 };
-pub const LEAF_8: Piece = Piece { uv: [0.00195, 0.64648, 0.03296, 0.90771], aspect: 0.2374 };
+pub const LEAF_8: Piece = Piece { uv: [0.03589, 0.64648, 0.06689, 0.90771], aspect: 0.2374 };
+pub const THERMOMETER: Piece = Piece { uv: [0.15698, 0.64648, 0.17993, 0.87109], aspect: 0.2043 };
