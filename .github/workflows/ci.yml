@@ -18,6 +18,9 @@ jobs:
       - run: cargo clippy --release --locked -- -D warnings
   gui:
     runs-on: ubuntu-latest
+    env: # gpui is large: only what the checks need
+      CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
       - name: System libraries
