@@ -13,6 +13,8 @@ struct Pose {
     // the spine from snout to fin tips, evenly spaced: x right, depth away, cos and sin of the
     // heading there (0 right, a quarter turn toward the viewer)
     spine: array<vec4f, 24>,
+    // and its height there, cos and sin of how far it points up, and how far it leans over
+    rise: array<vec4f, 24>,
     // left and right breast fin: how far out (radians), feathering, ripple phase, spread
     fins: array<vec4f, 2>,
     // gaze: left eye x (toward the snout), y (down); right eye
@@ -21,7 +23,7 @@ struct Pose {
     life: vec4f,
     // tail beat phase and reach, slow drift phase, fins swung sideways
     wave: vec4f,
-    // pitch, how far the view looks down on it, drift reach, first spine node's u
+    // spare, how far the view looks down on it, drift reach, first spine node's u
     body: vec4f,
 };
 @group(0) @binding(0) var<uniform> pose: Pose;
@@ -38,23 +40,24 @@ struct V {
 };
 
 /// Fish coordinates (forward, up, to its right; body units from its middle) to the view's
-fn place(a0: f32, h0: f32, z: f32) -> vec3f {
-    let cp = cos(pose.body.x);
-    let sp = sin(pose.body.x);
-    let a = a0 * cp - h0 * sp;
-    let h = a0 * sp + h0 * cp;
-    // along the spine
+fn place(a: f32, h: f32, z: f32) -> vec3f {
     let half = (SNOUT_X - TAIL_X) * 0.5 / UNIT;
     let uu = (half - a) / (2.0 * half);
     let f = clamp((uu - pose.body.w) / 0.08, 0.0, f32(NODES) - 1.001);
     let i = i32(f);
+    // round the bend, not from corner to corner
     let n = mix(pose.spine[i], pose.spine[i + 1], f - f32(i));
-    let x = n.x + z * n.w;
-    let d = n.y + z * n.z;
+    let r = mix(pose.rise[i], pose.rise[i + 1], f - f32(i));
+    // its up and its side there, x, up, away
+    let up0 = vec3f(-n.z * r.z, r.y, n.w * r.z);
+    let side0 = vec3f(n.w, 0.0, n.z);
+    let cl = cos(r.w);
+    let sl = sin(r.w);
+    let p = vec3f(n.x, r.x, n.y) + h * (up0 * cl + side0 * sl) + z * (side0 * cl - up0 * sl);
     // seen a little from above
     let ce = cos(pose.body.y);
     let se = sin(pose.body.y);
-    return vec3f(x, h * ce + d * se, d * ce - h * se);
+    return vec3f(p.x, p.y * ce + p.z * se, p.z * ce - p.y * se);
 }
 
 fn bump(p: vec2f, c: vec2f, r: vec2f) -> f32 {

@@ -74,14 +74,14 @@ const fn flipped(t: Thing) -> Thing {
 const FILTER_Z: f32 = 0.80;
 
 /// Everything in the tank, its roots under the sand. The middle is left open, for the betta to come and go
-pub const THINGS: [Thing; 46] = [
+pub const THINGS: [Thing; 47] = [
     // feathery stems along the back
     thing(p::HORNWORT_1, 0.205, 0.93, 0.78, 0.05, 1.0),
     thing(p::HORNWORT_2, 0.245, 0.88, 0.66, -0.04, 1.0),
     flipped(thing(p::HORNWORT_3, 0.315, 0.95, 0.72, 0.03, 1.0)),
     flipped(thing(p::HORNWORT_1, 0.735, 0.95, 0.62, 0.02, 1.0)),
-    thing(p::HORNWORT_4, 0.815, 0.92, 0.82, -0.05, 1.0),
-    flipped(thing(p::HORNWORT_2, 0.850, 0.86, 0.70, 0.06, 1.0)),
+    thing(p::HORNWORT_4, 0.790, 0.92, 0.82, -0.05, 1.0),
+    flipped(thing(p::HORNWORT_2, 0.868, 0.86, 0.70, 0.06, 1.0)),
     // bamboo, from the sand up through the surface
     stalk(p::BAMBOO_1, 0.205, 0.78, 1.50, 0.01),
     stalk(p::BAMBOO_2, 0.395, 0.84, 1.55, -0.012),
@@ -117,8 +117,11 @@ pub const THINGS: [Thing; 46] = [
     bush(p::BUSH_3, 0.640, 0.92, 0.28),
     // what keeps the water clean and warm, along the back
     gear(p::FILTER, 0.893, FILTER_Z, 0.68, -0.012),
-    gear(p::HEATER, 0.462, 0.965, 0.60, 0.13),
-    gear(p::THERMOMETER, 0.522, 0.970, 0.40, 0.46),
+    // the heater by the lantern, its cable up out of the water
+    gear(p::HEATER, 0.838, 0.950, 0.58, 0.06),
+    gear(p::CABLE, 0.8265, 0.951, 0.86, 0.60),
+    // the thermometer in the corner, just under the surface
+    gear(p::THERMOMETER, 0.176, 0.975, 0.32, 0.67),
     // leaves of Indian almond, fallen on the sand, and two that lean on the bamboo
     // and the lantern
     gear(p::FALLEN_1, 0.500, 0.30, 0.070, -0.004),

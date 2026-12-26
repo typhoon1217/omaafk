@@ -52,7 +52,7 @@ const NODES: usize = 24;
 const NODE_FROM: f32 = -0.12;
 const NODE_STEP: f32 = 0.08;
 /// Seconds for a turn of the head to reach the tail root
-const FOLLOW: f32 = 0.75;
+const FOLLOW: f32 = 0.62;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mode {
@@ -79,6 +79,7 @@ pub struct Mood {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Pose {
     pub spine: [[f32; 4]; NODES],
+    pub rise: [[f32; 4]; NODES],
     pub fins: [[f32; 4]; 2],
     pub eyes: [f32; 4],
     pub life: [f32; 4],
@@ -118,7 +119,12 @@ pub struct Betta {
     lift: f32,
     /// heading: 0 right, PI left, between them toward the viewer
     yaw: Spring,
-    past: VecDeque<(f32, f32)>,
+    /// how it was a moment ago: when, and its heading, pitch, curl and lean
+    past: VecDeque<(f32, [f32; 4])>,
+    /// how far the body curls round into a turn, over what following the head gives it
+    curl: Spring,
+    /// and leans over into it
+    lean: Spring,
     pitch: Spring,
     /// facing right?
     right: bool,
@@ -193,6 +199,8 @@ impl Betta {
             lift: 0.0,
             yaw: Spring::default(),
             past: VecDeque::new(),
+            curl: Spring::default(),
+            lean: Spring::default(),
             pitch: Spring::default(),
             right: true,
             mode: Mode::Patrol,
@@ -604,7 +612,7 @@ impl Betta {
         // each stroke of the breast fins rocks it a hair
         let rock = 0.05 * (self.oar[0] * self.stroke[0].sin() - self.oar[1] * self.stroke[1].sin());
         // and each beat of the tail waggles it, head one way, tail the other
-        let waggle = 0.0085 * (self.reach - 9.0).max(0.0) * self.tail.sin();
+        let waggle = 0.0070 * (self.reach - 14.0).max(0.0) * self.tail.sin();
         let (was, mut yaw) = (self.yaw.x, self.yaw);
         // it comes about at its ease; only a dart or an alarm makes it quick
         let (stiff, most) = if darting || (self.mode == Mode::Alert && !arrived) { (3.6, 2.6) } else { (1.9, 0.95) };
@@ -612,7 +620,14 @@ impl Betta {
         yaw.v = yaw.v.clamp(-most, most);
         yaw.x = was + yaw.v * dt;
         self.yaw = yaw;
-        self.past.push_front((self.clock, yaw.x));
+        // the body curls into a turn before it has come round, and swings back past straight after
+        // it; hanging still it is never quite straight either
+        let c = self.clock;
+        let idle = if self.going { 0.0 } else { 0.20 * (c * 0.52).sin() + 0.13 * (c * 0.83 + 1.0).sin() };
+        let bend = (0.55 * (want - was)).clamp(-0.70, 0.70) + 0.40 * yaw.v + if resting { 0.18 } else { idle };
+        self.curl.step(bend.clamp(-1.15, 1.15), 3.2, 0.42, dt);
+        self.lean.step((-0.26 * yaw.v).clamp(-0.38, 0.38), 3.0, 0.6, dt);
+        self.past.push_front((self.clock, [yaw.x, self.pitch.x, self.curl.x, self.lean.x]));
         while self.past.back().is_some_and(|p| p.0 < self.clock - 1.5) {
             self.past.pop_back();
         }
@@ -679,7 +694,7 @@ impl Betta {
         let effort = kick.min(2.0);
         self.tail = (self.tail + TAU * dt * (0.6 + 1.9 * effort + 1.2 * self.speed)) % (TAU * 64.0);
         let turning = (yaw.v.abs() / 1.5).min(1.0);
-        self.reach += (9.0 + 84.0 * effort.min(1.3) + 14.0 * turning - self.reach) * ease(5.0);
+        self.reach += (14.0 + 100.0 * effort.min(1.3) + 16.0 * turning - self.reach) * ease(5.0);
         self.drift = (self.drift
             + TAU * dt * (if resting { 0.14 } else { 0.30 } + 0.5 * self.speed + 0.30 * turning + 0.35 * self.flare))
             % (TAU * 1000.0);
@@ -736,14 +751,14 @@ impl Betta {
         }
     }
 
-    /// The heading `ago` seconds ago
-    fn heading(&self, ago: f32) -> f32 {
+    /// Heading, pitch, curl and lean `ago` seconds ago
+    fn before(&self, ago: f32) -> [f32; 4] {
         let t = self.clock - ago;
-        let mut newer = (self.clock, self.yaw.x);
+        let mut newer = (self.clock, [self.yaw.x, self.pitch.x, self.curl.x, self.lean.x]);
         for &p in &self.past {
             if p.0 <= t {
-                let k = (t - p.0) / (newer.0 - p.0).max(1e-5);
-                return p.1 + (newer.1 - p.1) * k.clamp(0.0, 1.0);
+                let k = ((t - p.0) / (newer.0 - p.0).max(1e-5)).clamp(0.0, 1.0);
+                return std::array::from_fn(|i| p.1[i] + (newer.1[i] - p.1[i]) * k);
             }
             newer = p;
         }
@@ -751,29 +766,42 @@ impl Betta {
     }
 
     pub fn pose(&self) -> Pose {
-        // the spine: each part heads where the head did a moment before
-        let mut spine = [[0.0; 4]; NODES];
-        let (mut x, mut d) = (0.0, 0.0);
+        // the spine: each part heads where the head did a moment before, and curls round further
+        // the nearer the tail; up and down too, where the tail hangs back toward the level
+        let (mut spine, mut rise) = ([[0.0; 4]; NODES], [[0.0; 4]; NODES]);
+        let mut at = [0.0; 3];
         let step = NODE_STEP * LENGTH;
-        let mut last = 0.0;
-        for (i, n) in spine.iter_mut().enumerate() {
+        let mut last = [0.0; 2];
+        for i in 0..NODES {
             let u = NODE_FROM + i as f32 * NODE_STEP;
-            let h = self.heading(FOLLOW * (u - 0.18).max(0.0));
+            let back = (u - 0.18).max(0.0);
+            let [yaw, pitch, ..] = self.before(FOLLOW * back);
+            let [.., curl, lean] = self.before(0.42 * back);
+            let supple = smoothstep(0.10, 1.15, u) * (1.0 + 0.35 * (u - 1.0).max(0.0));
+            let most = 2.0;
+            let off = most * ((yaw - self.yaw.x - curl * supple) / most).tanh();
+            let h = self.yaw.x + off;
+            let sag = 0.05 * (self.clock * 0.9 - 2.0 * u).sin() * supple;
+            let p = pitch * (1.0 - 0.45 * supple) + 0.35 * (pitch - self.pitch.x) * supple + sag;
             if i > 0 {
-                let mid = (h + last) / 2.0;
-                x -= mid.cos() * step;
-                d += mid.sin() * step;
+                let (h, p) = ((h + last[0]) / 2.0, (p + last[1]) / 2.0);
+                at[0] -= h.cos() * p.cos() * step;
+                at[1] += h.sin() * p.cos() * step;
+                at[2] -= p.sin() * step;
             }
-            last = h;
-            *n = [x, d, h.cos(), h.sin()];
+            last = [h, p];
+            spine[i] = [at[0], at[1], h.cos(), h.sin()];
+            rise[i] = [at[2], p.cos(), p.sin(), lean];
         }
         // about the body's middle
         let at = (0.5 - NODE_FROM) / NODE_STEP;
         let (i, k) = (at as usize, at.fract());
         let mid = [0, 1].map(|c| spine[i][c] + (spine[i + 1][c] - spine[i][c]) * k);
-        for n in &mut spine {
+        let high = rise[i][0] + (rise[i + 1][0] - rise[i][0]) * k;
+        for (n, r) in spine.iter_mut().zip(&mut rise) {
             n[0] -= mid[0];
             n[1] -= mid[1];
+            r[0] -= high;
         }
         let fin = |i: usize| {
             let s = self.stroke[i];
@@ -787,11 +815,12 @@ impl Betta {
         let side = self.yaw.x.sin();
         Pose {
             spine,
+            rise,
             fins: [fin(0), fin(1)],
             eyes: [self.eyes[0].at[0], self.eyes[0].at[1], self.eyes[1].at[0], self.eyes[1].at[1]],
             life: [gill, mouth, self.fold.x, self.flare],
             wave: [self.tail, self.reach, self.drift, self.swing.x],
-            body: [self.pitch.x, 0.08 + 0.10 * side * side, 0.75 + 0.45 * self.stir, NODE_FROM],
+            body: [0.0, 0.08 + 0.10 * side * side, 0.75 + 0.45 * self.stir, NODE_FROM],
         }
     }
 
@@ -826,6 +855,7 @@ mod tests {
             let mut b = Betta::new(12345);
             let view = Betta::view(aspect);
             let (mut moved, mut nested) = (0.0f32, 0.0f32);
+            let mut bent = [0.0f32; 2];
             let (mut turned, mut quick, mut fast, mut among, mut slanted) = (0.0f32, 0u32, 0.0f32, 0u32, 0u32);
             let (mut sides, mut slants, mut depths) = ([None; THINGS.len()], [0u32; 2], [1.0f32, 0.0]);
             for step in 0..20000 {
@@ -846,6 +876,13 @@ mod tests {
                     }
                     sides[i] = b.side[i];
                 }
+                // it bends well round, and nowhere with a kink
+                let spine = b.pose().spine;
+                let turn = |a: [f32; 4], b: [f32; 4]| (a[2] * b[2] + a[3] * b[3]).clamp(-1.0, 1.0).acos();
+                bent[0] = bent[0].max(turn(spine[3], spine[14]));
+                for n in spine.windows(2) {
+                    bent[1] = bent[1].max(turn(n[0], n[1]));
+                }
                 let (toward, away) = (b.yaw.x.sin() > 0.5, b.yaw.x.sin() < -0.5);
                 slants[0] += toward as u32;
                 slants[1] += away as u32;
@@ -864,10 +901,11 @@ mod tests {
                 }
             }
             println!(
-                "{aspect:.2}: turned {turned:.0}, quick {quick}, top {fast:.2}, among {among}, slanted {slanted}, moved {moved:.1}, {slants:?}, nest {nested}"
+                "{aspect:.2}: turned {turned:.0}, quick {quick}, top {fast:.2}, among {among}, slanted {slanted}, moved {moved:.1}, {slants:?}, nest {nested}, bent {bent:.2?}"
             );
             assert!(slants.iter().all(|&n| n > 600), "always from the side: {slants:?}");
             // mostly at its ease, with a dart now and then
+            assert!(bent[0] > 1.0 && bent[1] < 0.40, "stiff, or kinked: {bent:?}");
             assert!(turned / 166.0 < 0.40, "restless: {turned}");
             assert!(aspect < 1.0 || (quick > 10 && quick < 500 && fast > 0.4), "darts: {quick}, {fast}");
             assert!(among > 1500, "never in among the plants: {among}");

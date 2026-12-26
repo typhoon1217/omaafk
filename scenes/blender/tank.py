@@ -132,6 +132,13 @@ take("lantern", {"LANTERN": 1}, 1, 1100)
 gear = ("FILTER", "HEATER", "THERMOMETER", "ALMOND_1", "ALMOND_2", "FALLEN_1", "FALLEN_2")
 take("gear", dict.fromkeys(gear, 1), 2, 1300)
 
+# the heater's cable, up out of the water: round, dark, and not quite straight
+cw, ch = 56, 1100
+u, v = np.meshgrid(np.arange(cw) + 0.5, np.linspace(0, 1, ch))
+off = (u - cw / 2 - 9 * np.sin(v * 5.0) * np.sin(v * np.pi)) / 12
+tone = 0.17 + 0.16 * np.exp(-(((off + 0.35) / 0.3) ** 2)) - 0.06 * np.abs(off)
+pieces.append(("CABLE", image(np.dstack([tone, tone, tone * 1.02, 1 - ramp(np.abs(off), 0.90, 1.06)]))))
+
 # onto the sheet, in shelves, tallest first
 sheet = Image.new("RGBA", SHEET)
 x = y = shelf = 0
