@@ -1,0 +1,72 @@
+//! omaafk — Omarchy 를 위한 AFK 장면 (비공식 커뮤니티 도구)
+//!
+//! 자리를 비운 동안 화면에 벽난로·어항·강아지 같은 장면을 띄우고,
+//! herdr 에이전트 작업 상태를 함께 보여 준다.
+
+mod args;
+mod ascii;
+mod canvas;
+mod config;
+mod fetch;
+mod hypr;
+mod install;
+mod noise;
+mod panel;
+mod scene;
+mod screensaver;
+mod status;
+mod term;
+mod video;
+mod wl;
+
+use args::Args;
+
+const HELP: &str = "\
+omaafk — ambient AFK scenes for Omarchy, with herdr agent status (unofficial)
+
+USAGE
+  omaafk [ascii] [OPTIONS]        terminal scene (quit with q / Esc / Ctrl-C)
+  omaafk gpu [OPTIONS]            GPU shader scene + glass panel on every monitor
+  omaafk video [--file PATH]      fullscreen looping video + glass panel
+  omaafk fetch                    download the Blender fireplace video
+  omaafk screensaver [force]      run the screensaver as configured
+  omaafk install | uninstall      hook into / unhook from Omarchy's screensaver
+  omaafk config                   show the config file and current values
+
+OPTIONS
+  --scene NAME      ascii: fire, aquarium, pet   gpu: fire, aurora
+  --screensaver     exit on any key or mouse movement
+  --no-status       hide herdr agent status
+  --no-panel        gpu/video: no glass panel
+  --file PATH       video: file to play
+  --demo            fake herdr status (screenshots, testing)
+  --fps N           frames per second (ascii 18, gpu 30)
+  --scale N         gpu: render at 1/N resolution (default 4)
+  --seconds N       exit after N seconds
+";
+
+fn main() {
+    let args = Args::from_env();
+    let result = match args.command.as_deref() {
+        None | Some("ascii") => ascii::run(&args),
+        Some("gpu") => wl::run(&args, wl::Mode::Gpu),
+        Some("video") => video::run(&args),
+        Some("fetch") => fetch::run(),
+        Some("screensaver") => screensaver::run(&args),
+        Some("install") => install::install(),
+        Some("uninstall") => install::uninstall(),
+        Some("config") => config::show(),
+        Some("help") | Some("-h") | Some("--help") => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Some(other) => {
+            eprintln!("omaafk: unknown command '{other}'\n\n{HELP}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("omaafk: {e}");
+        std::process::exit(1);
+    }
+}

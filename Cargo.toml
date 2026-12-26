@@ -1,0 +1,37 @@
+[package]
+name = "omaafk"
+version = "0.1.0"
+edition = "2024"
+description = "Ambient AFK scenes for Omarchy, with herdr agent status (unofficial community tool)"
+license = "MIT"
+readme = "README.md"
+keywords = ["omarchy", "hyprland", "screensaver", "herdr", "ascii"]
+categories = ["command-line-utilities", "visualization"]
+
+[dependencies]
+# 터미널 장면
+crossterm = "0.29"
+unicode-width = "0.2"
+fastrand = "2"
+# 설정, herdr / Hyprland JSON
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+libc = "0.2"
+# Wayland layer-shell + GPU 장면
+smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop", "xkbcommon"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+raw-window-handle = "0.6"
+wgpu = { version = "24", default-features = false, features = ["wgsl"] }
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+# 유리 패널 (CPU 로 그린다)
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+ab_glyph = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
