@@ -68,6 +68,7 @@ Widgets are drop-in files: one `~/.config/omaafk/widgets/*.toml` per widget. Add
 | `countdown` | time left until `"18:00"` or `"2027-01-01 00:00"` |
 | `text` | fixed text |
 | `command` | the output of any program (see below) |
+| `owl` | an [OWL](https://github.com/SimonSchubert/omarchy-widgets) widget from Omalauncher's store (see below) |
 
 ```toml
 # ~/.config/omaafk/widgets/clock.toml
@@ -107,6 +108,26 @@ interval = 30
 ```
 
 Tones are `accent`, `red`, `yellow`, `green`, `blue`, `dim` or `#rrggbb`, and they come from the theme.
+
+**Widgets from the OWL store.** omaafk runs [omarchy-widgets](https://github.com/SimonSchubert/omarchy-widgets), the store of the Omalauncher launcher, with its own OWL interpreter written in Rust: no QML, no JavaScript. Store widgets go in `~/.config/omarchy-widgets`, the same folder the launcher uses, so one install shows in both places.
+
+```sh
+omaafk widgets store dev                     # browse; a query filters by name, description, category
+omaafk widgets add simonschubert/hacker-news # download, check its SHA-256, add an omaafk widget for it
+omaafk widgets preview file.owl out.png      # paint one widget to a PNG
+```
+
+```toml
+# ~/.config/omaafk/widgets/owl-hacker-news.toml (written by `widgets add`)
+type = "owl"
+file = "market-simonschubert-hacker-news.owl"   # a name in ~/.config/omarchy-widgets, or a path
+anchor = "top-right"
+# cells = [4, 3]                                 # tile size in launcher cells (69 dp each)
+```
+
+Layout, text, Progress, Ring, Sparkline, Canvas drawing, components, `cmd`/`http`/`stream`/`file`/`clock` sources, `android.system`/`device`/`battery`/`network` (read from Linux), `strings` and `when`/`on`/`every` handlers all work. All 581 store widgets parse and paint in the test suite. A screensaver takes no input, so taps and buttons do nothing. AGSL `Shader` nodes show their fallback colour, and 3D scenes are not drawn. A widget runs the commands it declares (`omaafk widgets add` lists them), so install only widgets you trust.
+
+![OWL store widgets over the valley scene](docs/media/owl-widgets.jpg)
 
 **Themed like Omarchy.** Cards use the same tokens as the Omarchy shell's popups: background and opacity, the border (including the Hyprland active-border gradient), Hyprland's corner rounding, the monospace font and the type scale, all read from `~/.local/state/omarchy/current/theme`. Switch themes with `omarchy theme set` and the widgets follow within two seconds, even mid-screensaver.
 

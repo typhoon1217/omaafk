@@ -103,6 +103,7 @@ struct App {
 
     gpu: Option<gpu::Gpu>,
     renderer: Renderer,
+    owl_painter: crate::owl::Painter,
     widgets: Vec<Widget>,
     theme: Theme,
     herdr: Option<Herdr>,
@@ -140,6 +141,8 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
     let seconds: Option<f32> = args.num("--seconds");
     let herdr = status::source(args, &cfg);
 
+    let renderer = Renderer::new();
+    let owl_painter = crate::owl::Painter::new(renderer.fonts.clone());
     let mut app = App {
         registry: RegistryState::new(&globals),
         outputs: OutputState::new(&globals, &qh),
@@ -154,7 +157,8 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
         keyboard: None,
         pointer: None,
         gpu: (mode == Mode::Gpu).then(|| gpu::Gpu::new(&scene, scale)),
-        renderer: Renderer::new(),
+        renderer,
+        owl_painter,
         widgets: if args.has("--no-panel") || args.has("--no-widgets") {
             Vec::new()
         } else {
@@ -206,6 +210,7 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
             if st != theme_stamp {
                 theme_stamp = st;
                 app.theme = theme::load();
+                app.widgets.iter().for_each(Widget::retheme);
                 for scr in &mut app.screens {
                     scr.layout_key = None;
                     scr.widgets.iter_mut().for_each(|w| w.last = None);
@@ -266,7 +271,7 @@ impl App {
                 Some(&output),
             );
             // 자리는 모니터 크기를 안 뒤 layout 이 정한다 (왼쪽 위 기준 절대 위치)
-            let (w_, h_) = self.renderer.size(&w.content(&cx), &self.theme, &w.spec);
+            let (w_, h_) = w.size(&self.renderer, &w.content(&cx), &self.theme, &w.spec);
             layer.set_anchor(Anchor::TOP | Anchor::LEFT);
             layer.set_exclusive_zone(-1);
             layer.set_keyboard_interactivity(KeyboardInteractivity::None);
@@ -327,7 +332,8 @@ impl App {
         let t = self.started.elapsed().as_secs_f32();
         let cx = Ctx { groups, afk: self.started.elapsed() };
         let contents: Vec<Content> = self.widgets.iter().map(|w| w.content(&cx)).collect();
-        let (renderer, theme, pool, widgets) = (&self.renderer, &self.theme, &mut self.pool, &self.widgets);
+        let (renderer, painter, theme, pool, widgets) =
+            (&self.renderer, &self.owl_painter, &self.theme, &mut self.pool, &self.widgets);
         for scr in &mut self.screens {
             // 모니터 크기는 전체화면 표면의 크기로 안다 (회전·배율 반영된 논리 크기)
             let Some(full) = scr.full.as_ref().filter(|f| f.configured) else { continue };
@@ -338,7 +344,8 @@ impl App {
                 .iter()
                 .map(|ws| {
                     let c = &contents[ws.idx];
-                    if c.is_empty() { (0, 0) } else { renderer.size(c, theme, &widgets[ws.idx].spec) }
+                    let w = &widgets[ws.idx];
+                    if c.is_empty() { (0, 0) } else { w.size(renderer, c, theme, &w.spec) }
                 })
                 .collect();
             let key = ((sw, sh), natural);
@@ -355,8 +362,9 @@ impl App {
                     })
                     .collect();
                 let idxs: Vec<usize> = scr.widgets.iter().map(|ws| ws.idx).collect();
-                let plans =
-                    layout::plan(sw as i32, sh as i32, &specs, |i, s| renderer.size(&contents[idxs[i]], theme, s));
+                let plans = layout::plan(sw as i32, sh as i32, &specs, |i, s| {
+                    widgets[idxs[i]].size(renderer, &contents[idxs[i]], theme, s)
+                });
                 if std::env::var_os("OMAAFK_DEBUG_LAYOUT").is_some() {
                     eprintln!("omaafk: layout {sw}x{sh}");
                     for (ws, p) in scr.widgets.iter().zip(&plans) {
@@ -401,10 +409,11 @@ impl App {
                 }
                 let content = &contents[ws.idx];
                 // 바뀐 게 없고 움직이는 것도 없으면 그대로 둔다
-                if ws.last.as_ref() == Some(content) && !renderer.animating(content, theme, &ws.spec) {
+                let w = &widgets[ws.idx];
+                if ws.last.as_ref() == Some(content) && !w.animating(renderer, content, theme, &ws.spec) {
                     continue;
                 }
-                let pm = renderer.paint(content, theme, &ws.spec, t, ws.scale as f32);
+                let pm = w.paint(renderer, painter, content, theme, &ws.spec, t, ws.scale as f32);
                 let (w, h) = (pm.width() as i32, pm.height() as i32);
                 let Ok((buffer, canvas)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { continue };
                 // tiny-skia: premultiplied RGBA -> Wayland ARGB8888 (little-endian BGRA)

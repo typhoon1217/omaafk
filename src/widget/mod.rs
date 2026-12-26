@@ -17,11 +17,12 @@ pub mod sources;
 use crate::status::{Groups, State};
 use serde::Deserialize;
 use serde_json::Value;
+use std::cell::{Cell, RefCell};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
@@ -73,6 +74,10 @@ pub struct Spec {
     pub show_paused: bool,
     // countdown: "HH:MM" or "YYYY-MM-DD HH:MM"
     pub target: String,
+    // owl: an Omalauncher widget file, by path or by name in ~/.config/omarchy-widgets
+    pub file: String,
+    /// owl: tile size in launcher cells [columns, rows]; default from the widget
+    pub cells: Option<[f32; 2]>,
 }
 
 impl Default for Spec {
@@ -105,6 +110,8 @@ impl Default for Spec {
             player: String::new(),
             show_paused: false,
             target: String::new(),
+            file: String::new(),
+            cells: None,
         }
     }
 }
@@ -266,6 +273,45 @@ pub fn init() -> std::io::Result<PathBuf> {
 
 /// `omaafk widgets [init]`
 pub fn cli(args: &crate::args::Args) -> std::io::Result<()> {
+    match args.positional.first().map(String::as_str) {
+        Some("store") => return crate::owl::store::list(args.positional.get(1).map(String::as_str)),
+        Some("add") => {
+            let Some(id) = args.positional.get(1) else {
+                eprintln!("usage: omaafk widgets add AUTHOR/NAME");
+                return Ok(());
+            };
+            return crate::owl::store::add(id);
+        }
+        _ => {}
+    }
+    // `omaafk widgets preview FILE.owl [OUT.png]`: one OWL widget, painted once its sources answered
+    if args.positional.first().map(String::as_str) == Some("preview") {
+        let Some(file) = args.positional.get(1) else {
+            eprintln!("usage: omaafk widgets preview FILE.owl [OUT.png]");
+            return Ok(());
+        };
+        let out = args.positional.get(2).cloned().unwrap_or_else(|| "owl-preview.png".into());
+        let spec = Spec { kind: "owl".into(), file: file.clone(), ..Default::default() };
+        let w = Widget::new(spec.clone());
+        let r = render::Renderer::new();
+        let painter = crate::owl::Painter::new(r.fonts.clone());
+        let th = crate::theme::load();
+        let cx = Ctx { groups: None, afk: Duration::ZERO };
+        let mut c = w.content(&cx);
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(100));
+            c = w.content(&cx);
+        }
+        let pm = w.paint(&r, &painter, &c, &th, &spec, 1.0, 2.0);
+        if let Source::Owl(t) = &w.source
+            && let Some(e) = &t.owl.borrow().error
+        {
+            eprintln!("{e}");
+        }
+        pm.save_png(&out).map_err(std::io::Error::other)?;
+        println!("{out}");
+        return Ok(());
+    }
     if args.positional.first().map(String::as_str) == Some("init") {
         let d = init()?;
         println!("widgets in {}", d.display());
@@ -386,6 +432,72 @@ enum Source {
     World(Vec<sources::City>),
     Calendar,
     Countdown,
+    Owl(Box<OwlTile>),
+}
+
+/// An Omalauncher (OWL) widget: interpreted in-process, painted by owl::Painter
+pub struct OwlTile {
+    owl: RefCell<crate::owl::Owl>,
+    pal: RefCell<crate::owl::Palette>,
+    stamp: Cell<u64>,
+    painted: Cell<Option<Instant>>,
+    /// `time` in a Canvas is seconds since the widget started
+    born: Instant,
+}
+
+impl OwlTile {
+    fn open(spec: &Spec) -> OwlTile {
+        let f = spec.file.trim();
+        let path = if let Some(r) = f.strip_prefix("~/") {
+            crate::owl::home().join(r)
+        } else if f.contains('/') {
+            PathBuf::from(f)
+        } else {
+            let name = if f.ends_with(".owl") { f.to_owned() } else { format!("{f}.owl") };
+            crate::owl::dir().join(name)
+        };
+        OwlTile {
+            owl: RefCell::new(crate::owl::Owl::load(&path)),
+            pal: RefCell::new(crate::owl::palette()),
+            stamp: Cell::new(0),
+            painted: Cell::new(None),
+            born: Instant::now(),
+        }
+    }
+
+    /// The tile in dp: the launcher's cells, unless the spec gives its own
+    fn dp(&self, spec: &Spec) -> (f32, f32) {
+        let o = self.owl.borrow();
+        let cells = spec.cells.map(|c| (c[0], c[1])).unwrap_or(o.size);
+        crate::owl::tile_dp(cells)
+    }
+
+    /// Logical px per dp: the size multiplier, shrunk when the layout narrows the widget
+    fn zoom(&self, spec: &Spec) -> f32 {
+        let (w, _) = self.dp(spec);
+        let z = spec.size.max(0.1);
+        if spec.width > 0 { (spec.width as f32 / w).min(z) } else { z }
+    }
+
+    fn size(&self, spec: &Spec) -> (u32, u32) {
+        let (w, h) = self.dp(spec);
+        let z = self.zoom(spec);
+        ((w * z).ceil() as u32, (h * z).ceil() as u32)
+    }
+
+    fn content(&self) -> Content {
+        let mut o = self.owl.borrow_mut();
+        let mut bump = o.poll(&self.pal.borrow());
+        // moving widgets: a time-driven Canvas at 12 fps, text that reads the time once a second
+        let every = if o.fast { 1.0 / 12.0 } else { 1.0 };
+        if o.animates && self.painted.get().is_none_or(|t| t.elapsed().as_secs_f32() >= every) {
+            bump = true;
+        }
+        if bump {
+            self.stamp.set(self.stamp.get() + 1);
+        }
+        Content { title: Some(o.name.clone()), big: Some(self.stamp.get().to_string()), ..Default::default() }
+    }
 }
 
 pub struct Widget {
@@ -418,6 +530,7 @@ impl Widget {
             }
             "calendar" => Source::Calendar,
             "countdown" => Source::Countdown,
+            "owl" => Source::Owl(Box::new(OwlTile::open(&spec))),
             other => {
                 eprintln!("omaafk: widget {}: unknown type '{other}', showing it as text", spec.name);
                 Source::Text
@@ -485,6 +598,63 @@ impl Widget {
                 }
                 c
             }
+            Source::Owl(t) => t.content(),
+        }
+    }
+
+    pub fn size(&self, r: &render::Renderer, c: &Content, th: &crate::theme::Theme, spec: &Spec) -> (u32, u32) {
+        match &self.source {
+            Source::Owl(t) => t.size(spec),
+            _ => r.size(c, th, spec),
+        }
+    }
+
+    pub fn animating(&self, r: &render::Renderer, c: &Content, th: &crate::theme::Theme, spec: &Spec) -> bool {
+        match &self.source {
+            Source::Owl(_) => false, // content() bumps its stamp when it moves
+            _ => r.animating(c, th, spec),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(
+        &self,
+        r: &render::Renderer,
+        owl: &crate::owl::Painter,
+        c: &Content,
+        th: &crate::theme::Theme,
+        spec: &Spec,
+        t: f32,
+        scale: f32,
+    ) -> tiny_skia::Pixmap {
+        let Source::Owl(tile) = &self.source else { return r.paint(c, th, spec, t, scale) };
+        let (w, h) = tile.dp(spec);
+        let px = tile.zoom(spec) * scale;
+        let card = |pm: &mut tiny_skia::Pixmap, tr: tiny_skia::Transform| {
+            if spec.style != "bare" {
+                r.card(pm, th, spec, w, h, tr)
+            }
+        };
+        let radius = if spec.style == "bare" { 0.0 } else { th.radius };
+        let pm = owl.paint(
+            &mut tile.owl.borrow_mut(),
+            &tile.pal.borrow(),
+            &card,
+            radius,
+            w,
+            h,
+            px,
+            tile.born.elapsed().as_secs_f64(),
+        );
+        tile.painted.set(Some(Instant::now()));
+        pm
+    }
+
+    /// The Omarchy theme changed: OWL palettes follow it
+    pub fn retheme(&self) {
+        if let Source::Owl(t) = &self.source {
+            *t.pal.borrow_mut() = crate::owl::palette();
+            t.stamp.set(t.stamp.get() + 1);
         }
     }
 }

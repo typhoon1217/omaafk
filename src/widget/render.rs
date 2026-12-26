@@ -63,6 +63,62 @@ impl Fonts {
             .sum()
     }
 
+    /// One character as a path from its baseline origin (y down), and its advance.
+    pub fn glyph(&self, ch: char, size: f32) -> (Option<tiny_skia::Path>, f32) {
+        let Some(font) = self.pick(ch) else { return (None, size * 0.6) };
+        let sf = font.as_scaled(PxScale::from(size));
+        let id = font.glyph_id(ch);
+        let adv = sf.h_advance(id);
+        let Some(outline) = font.outline(id) else { return (None, adv) };
+        let (hs, vs) = (sf.h_scale_factor(), sf.v_scale_factor());
+        let m = |p: ab_glyph::Point| (p.x * hs, -p.y * vs);
+        let mut pb = PathBuilder::new();
+        let mut last: Option<ab_glyph::Point> = None;
+        for c in &outline.curves {
+            use ab_glyph::OutlineCurve::*;
+            let (start, end) = match c {
+                Line(a, b) => (*a, *b),
+                Quad(a, _, b) => (*a, *b),
+                Cubic(a, _, _, b) => (*a, *b),
+            };
+            if last != Some(start) {
+                if last.is_some() {
+                    pb.close();
+                }
+                let (x, y) = m(start);
+                pb.move_to(x, y);
+            }
+            match c {
+                Line(_, b) => {
+                    let (x, y) = m(*b);
+                    pb.line_to(x, y);
+                }
+                Quad(_, c1, b) => {
+                    let ((cx, cy), (x, y)) = (m(*c1), m(*b));
+                    pb.quad_to(cx, cy, x, y);
+                }
+                Cubic(_, c1, c2, b) => {
+                    let ((ax, ay), (bx, by), (x, y)) = (m(*c1), m(*c2), m(*b));
+                    pb.cubic_to(ax, ay, bx, by, x, y);
+                }
+            }
+            last = Some(end);
+        }
+        pb.close();
+        (pb.finish(), adv)
+    }
+
+    /// Ascent and descent (negative) of the main font at size
+    pub fn vmetrics(&self, size: f32) -> (f32, f32) {
+        match self.list.first() {
+            Some(f) => {
+                let sf = f.as_scaled(PxScale::from(size));
+                (sf.ascent(), sf.descent())
+            }
+            None => (size * 0.8, -size * 0.2),
+        }
+    }
+
     /// Draws from the baseline (x, y), skipping anything outside clip. Returns the width drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
@@ -139,7 +195,7 @@ impl Metrics {
 }
 
 pub struct Renderer {
-    pub fonts: Fonts,
+    pub fonts: std::rc::Rc<Fonts>,
 }
 
 /// Where everything goes, in logical px
@@ -160,7 +216,7 @@ struct Layout {
 
 impl Renderer {
     pub fn new() -> Self {
-        Renderer { fonts: Fonts::load() }
+        Renderer { fonts: std::rc::Rc::new(Fonts::load()) }
     }
 
     fn layout(&self, c: &Content, th: &Theme, spec: &Spec) -> Layout {
@@ -394,7 +450,7 @@ impl Renderer {
 
     /// Omarchy popup card: background at the theme's opacity, rounded like Hyprland windows,
     /// with the popup border (solid or the active-border gradient)
-    fn card(&self, pm: &mut Pixmap, th: &Theme, spec: &Spec, w: f32, h: f32, tr: Transform) {
+    pub fn card(&self, pm: &mut Pixmap, th: &Theme, spec: &Spec, w: f32, h: f32, tr: Transform) {
         let bw = th.border_width.max(0.0);
         let r = th.radius.min(h / 2.0).min(w / 2.0);
         let alpha = spec.opacity.unwrap_or(th.background_alpha).clamp(0.0, 1.0);

@@ -11,6 +11,7 @@ mod fetch;
 mod hypr;
 mod install;
 mod noise;
+mod owl;
 mod scene;
 mod screensaver;
 mod status;
@@ -34,6 +35,9 @@ USAGE
   omaafk install | uninstall      hook into / unhook from Omarchy's screensaver
   omaafk config                   show the config file and current values
   omaafk widgets [init]           list widgets / write the default widget files
+  omaafk widgets store [QUERY]    browse the omarchy-widgets (OWL) store
+  omaafk widgets add AUTHOR/NAME  install a store widget and show it
+  omaafk widgets preview F.owl    paint an OWL widget to a PNG
 
 OPTIONS
   --scene NAME      ascii: fire, aquarium, pet   gpu: fire, aurora, aquarium, valley
