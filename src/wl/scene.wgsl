@@ -22,18 +22,28 @@ fn vs(@builtin(vertex_index) i: u32) -> VOut {
     return o;
 }
 
+// Integer hash on the lattice. A float hash (fract(q * 456.21)) breaks on GPUs whose
+// compilers reassociate float math (NVIDIA): neighbouring cells then disagree on their
+// shared corners and the noise shows square seams. Integers are exact everywhere.
+fn hash_i(c: vec2i) -> f32 {
+    var h = bitcast<u32>(c.x) * 1597334673u ^ bitcast<u32>(c.y) * 3812015801u;
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+
 fn hash(q: vec2f) -> f32 {
-    var p = fract(q * vec2f(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    return hash_i(vec2i(floor(q)));
 }
 
 fn noise(p: vec2f) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
+    let fl = floor(p);
+    let i = vec2i(fl);
+    let f = p - fl;
     let w = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), w.x),
-               mix(hash(i + vec2f(0.0, 1.0)), hash(i + vec2f(1.0, 1.0)), w.x), w.y);
+    return mix(mix(hash_i(i), hash_i(i + vec2i(1, 0)), w.x),
+               mix(hash_i(i + vec2i(0, 1)), hash_i(i + vec2i(1, 1)), w.x), w.y);
 }
 
 fn fbm(q: vec2f) -> f32 {
