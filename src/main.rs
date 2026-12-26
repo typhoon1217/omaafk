@@ -11,12 +11,13 @@ mod fetch;
 mod hypr;
 mod install;
 mod noise;
-mod panel;
 mod scene;
 mod screensaver;
 mod status;
 mod term;
+mod theme;
 mod video;
+mod widget;
 mod wl;
 
 use args::Args;
@@ -26,18 +27,19 @@ omaafk — ambient AFK scenes for Omarchy, with herdr agent status (unofficial)
 
 USAGE
   omaafk [ascii] [OPTIONS]        terminal scene (quit with q / Esc / Ctrl-C)
-  omaafk gpu [OPTIONS]            GPU shader scene + glass panel on every monitor
-  omaafk video [--file PATH]      fullscreen looping video + glass panel
+  omaafk gpu [OPTIONS]            GPU shader scene + widgets on every monitor
+  omaafk video [--file PATH]      fullscreen looping video + widgets
   omaafk fetch                    download the Blender fireplace video
   omaafk screensaver [force]      run the screensaver as configured
   omaafk install | uninstall      hook into / unhook from Omarchy's screensaver
   omaafk config                   show the config file and current values
+  omaafk widgets [init]           list widgets / write the default widget files
 
 OPTIONS
   --scene NAME      ascii: fire, aquarium, pet   gpu: fire, aurora
   --screensaver     exit on any key or mouse movement
   --no-status       hide herdr agent status
-  --no-panel        gpu/video: no glass panel
+  --no-widgets      gpu/video: no widgets
   --file PATH       video: file to play
   --demo            fake herdr status (screenshots, testing)
   --fps N           frames per second (ascii 18, gpu 30)
@@ -56,6 +58,7 @@ fn main() {
         Some("install") => install::install(),
         Some("uninstall") => install::uninstall(),
         Some("config") => config::show(),
+        Some("widgets") => widget::cli(&args),
         Some("help") | Some("-h") | Some("--help") => {
             print!("{HELP}");
             Ok(())

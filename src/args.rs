@@ -3,8 +3,20 @@
 
 use std::collections::HashMap;
 
-const COMMANDS: &[&str] =
-    &["ascii", "gpu", "video", "screensaver", "install", "uninstall", "config", "fetch", "help", "-h", "--help"];
+const COMMANDS: &[&str] = &[
+    "ascii",
+    "gpu",
+    "video",
+    "screensaver",
+    "install",
+    "uninstall",
+    "config",
+    "widgets",
+    "fetch",
+    "help",
+    "-h",
+    "--help",
+];
 const VALUE_FLAGS: &[&str] = &["--scene", "--fps", "--scale", "--seconds", "--file"];
 
 #[derive(Debug, Default)]

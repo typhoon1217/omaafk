@@ -23,7 +23,8 @@ impl State {
 
     fn parse(s: &str) -> State {
         match s {
-            "blocked" => State::Blocked,
+            // herdr-core reports idle, working, done, blocked, error. An error needs you too.
+            "blocked" | "error" => State::Blocked,
             "working" => State::Working,
             "done" => State::Done,
             "idle" => State::Idle,
@@ -93,7 +94,8 @@ pub fn source(args: &crate::args::Args, cfg: &crate::config::Config) -> Option<H
     }
 }
 
-/// 백그라운드에서 herdr 를 읽는다. 읽기 전용 (`herdr api snapshot`).
+/// Reads herdr in the background, read-only: `herdr-core ls --json` (every machine herdr
+/// is connected to), falling back to the older `herdr api snapshot`.
 pub struct Herdr {
     groups: Arc<Mutex<Groups>>,
 }
@@ -104,7 +106,7 @@ impl Herdr {
         let shared = groups.clone();
         thread::spawn(move || {
             loop {
-                let g = read_snapshot().unwrap_or_default();
+                let g = read_core().or_else(read_snapshot).unwrap_or_default();
                 *shared.lock().unwrap() = g;
                 thread::sleep(interval);
             }
@@ -132,6 +134,66 @@ impl Herdr {
     }
 }
 
+/// Short agent name: "claude-code" -> "claude"
+fn short_agent(a: &str) -> &str {
+    a.strip_suffix("-code").or(a.strip_suffix("-cli")).unwrap_or(a)
+}
+
+/// Adds a label to its state group
+fn push(groups: &mut Groups, st: State, label: String) {
+    match groups.iter_mut().find(|(g, _)| *g == st) {
+        Some((_, v)) => v.push(label),
+        None => groups.push((st, vec![label])),
+    }
+}
+
+/// Collapses repeated labels ("claude·api", "claude·api" -> "claude·api ×2") and sorts the groups
+fn finish(mut groups: Groups) -> Groups {
+    for (_, labels) in &mut groups {
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for l in labels.drain(..) {
+            match out.iter_mut().find(|(x, _)| *x == l) {
+                Some((_, n)) => *n += 1,
+                None => out.push((l, 1)),
+            }
+        }
+        *labels = out.into_iter().map(|(l, n)| if n > 1 { format!("{l} ×{n}") } else { l }).collect();
+    }
+    groups.sort_by_key(|(st, _)| State::ORDER.iter().position(|o| o == st));
+    groups
+}
+
+/// `herdr-core ls --json`: live terminals on this machine and every connected one.
+/// Plain programs (shells) carry no status and are skipped.
+fn read_core() -> Option<Groups> {
+    let out = Command::new("herdr-core").args(["ls", "--json"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut groups: Groups = Vec::new();
+    for t in v.get("terminals")?.as_array()? {
+        let s = |k: &str| t.get(k).and_then(Value::as_str);
+        let Some(status) = s("status") else { continue };
+        if s("state").is_some_and(|st| st != "live") {
+            continue;
+        }
+        let who = short_agent(s("agent").unwrap_or("agent"));
+        // Where it runs: its own name, else the workspace ("api / 2" -> "api"), else the folder
+        let place = s("name").map(str::to_owned).or_else(|| {
+            let ws = s("where")?.split(" / ").next()?.trim();
+            (!ws.is_empty() && ws != "~").then(|| ws.to_owned())
+        });
+        let place = place.or_else(|| s("cwd").and_then(|c| c.rsplit('/').next()).map(str::to_owned));
+        let label = match place {
+            Some(p) if !p.is_empty() && p != who => format!("{who}·{p}"),
+            _ => who.to_owned(),
+        };
+        push(&mut groups, State::parse(status), label);
+    }
+    Some(finish(groups))
+}
+
 fn read_snapshot() -> Option<Groups> {
     let out = Command::new("herdr").args(["api", "snapshot"]).output().ok()?;
     let v: Value = serde_json::from_slice(&out.stdout).ok()?;
@@ -153,14 +215,9 @@ fn read_snapshot() -> Option<Groups> {
             Some(ws) if ws != "~" && ws != who => format!("{who}·{ws}"),
             _ => who,
         };
-        let st = State::parse(s("agent_status").unwrap_or("unknown"));
-        match groups.iter_mut().find(|(g, _)| *g == st) {
-            Some((_, v)) => v.push(label),
-            None => groups.push((st, vec![label])),
-        }
+        push(&mut groups, State::parse(s("agent_status").unwrap_or("unknown")), label);
     }
-    groups.sort_by_key(|(st, _)| State::ORDER.iter().position(|o| o == st));
-    Some(groups)
+    Some(finish(groups))
 }
 
 /// 상태 줄 수 + 위아래 바닥 한 줄씩

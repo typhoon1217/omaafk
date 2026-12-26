@@ -15,8 +15,8 @@ const RULES_LUA: &str = r#"-- omaafk screensaver rules (written by `omaafk insta
 -- Terminal scenes (foot) and videos (mpv): fullscreen, no animation
 o.window("^omaafk-(ascii|video)$", { fullscreen = true, no_anim = true })
 
--- Glass panel: Hyprland blurs the scene behind it (like the glassy bar)
-hl.layer_rule({ match = { namespace = "^omaafk-panel$" }, blur = true, ignore_alpha = 0.02, no_anim = true, animation = "none" })
+-- Widgets: Hyprland blurs the scene behind translucent cards
+hl.layer_rule({ match = { namespace = "^omaafk-widget$" }, blur = true, ignore_alpha = 0.02, no_anim = true, animation = "none" })
 
 -- GPU scene and the transparent input catcher: appear instantly
 hl.layer_rule({ match = { namespace = "^omaafk-(scene|catcher)$" }, no_anim = true, animation = "none" })
@@ -85,6 +85,7 @@ pub fn install() -> io::Result<()> {
     // 3) 설정 파일
     let cfg = crate::config::ensure_file()?;
     println!("config:   {}", cfg.display());
+    crate::widget::init()?;
     println!("\nTry it: omarchy-launch-screensaver force");
     Ok(())
 }

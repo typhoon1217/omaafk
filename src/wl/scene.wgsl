@@ -64,7 +64,9 @@ fn fire_color(t0: f32) -> vec3f {
 @fragment
 fn fs_fire(in: VOut) -> @location(0) vec4f {
     let uv = in.uv;
-    let p = vec2f(uv.x * u.aspect, uv.y);
+    // Units of the shorter side, so a portrait monitor gets the same flames, not a stretched column
+    let k = max(1.0, 1.0 / u.aspect);
+    let p = vec2f(uv.x * u.aspect, uv.y) * k;
     let t = u.time;
 
     // 위로 흘러가며 휘어지는 노이즈 (도메인 왜곡)
@@ -75,12 +77,12 @@ fn fs_fire(in: VOut) -> @location(0) vec4f {
     let tongues = fbm(vec2f(p.x * 2.6 + q.x, t * 0.25));
     let h = (0.26 + 0.5 * tongues) * (0.75 + 0.45 * u.intensity);
 
-    let r = uv.y / h; // 0 = 바닥, 1 = 불꽃 끝
+    let r = p.y / h; // 0 = 바닥, 1 = 불꽃 끝
     let f = clamp(1.02 - r + (n - 0.5) * (0.5 + 1.3 * r), 0.0, 1.0);
     var col = fire_color(pow(f, 1.4) * 0.9);
 
     // 바닥 숯불. blocked 가 있으면 천천히 맥박친다
-    let bed = smoothstep(0.08, 0.0, uv.y);
+    let bed = smoothstep(0.08, 0.0, p.y);
     let pulse = mix(1.0, 0.75 + 0.25 * abs(sin(t * 2.0)), u.alert);
     let coal = fbm(vec2f(p.x * 9.0, t * 0.35));
     col = max(col, bed * pulse * mix(vec3f(0.30, 0.03, 0.0), vec3f(0.95, 0.38, 0.06), coal));
@@ -97,7 +99,7 @@ fn fs_fire(in: VOut) -> @location(0) vec4f {
 @fragment
 fn fs_aurora(in: VOut) -> @location(0) vec4f {
     let uv = in.uv;
-    let p = vec2f(uv.x * u.aspect, uv.y);
+    let p = vec2f(uv.x * u.aspect, uv.y) * max(1.0, 1.0 / u.aspect);
     let t = u.time * 0.15 * (0.7 + 0.6 * u.intensity);
 
     // 밤하늘

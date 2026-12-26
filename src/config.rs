@@ -19,8 +19,8 @@ video_file = ""
 # Show herdr agent status
 status = true
 
-# Glass panel: "bottom-right" | "bottom-left" | "top-right" | "top-left" | "bottom-center"
-panel_position = "bottom-right"
+# Widgets (clock, agents, your own commands) live in ~/.config/omaafk/widgets/*.toml,
+# one file per widget. `omaafk widgets init` writes the defaults.
 
 # GPU scenes: frames per second and render divisor (1/N). Lower is lighter.
 gpu_fps = 30
@@ -38,7 +38,6 @@ pub struct Config {
     pub ascii_scene: String,
     pub video_file: String,
     pub status: bool,
-    pub panel_position: String,
     pub gpu_fps: u32,
     pub gpu_scale: u32,
     pub pause_wallpaper: bool,
@@ -52,7 +51,6 @@ impl Default for Config {
             ascii_scene: "fire".into(),
             video_file: String::new(),
             status: true,
-            panel_position: "bottom-right".into(),
             gpu_fps: 30,
             gpu_scale: 4,
             pause_wallpaper: true,

@@ -2,15 +2,16 @@
 //!
 //!   scene    (Gpu 모드)   전체화면 GPU 장면. 키보드를 독점해서 입력을 받는다.
 //!   catcher  (Video 모드) 영상(mpv 창) 위를 덮는 투명한 막. 입력만 받는다.
-//!   panel                 유리 패널 위젯 (시계 + herdr 상태). Hyprland 가 뒤를 흐리게 한다.
+//!   widget                위젯 카드 (~/.config/omaafk/widgets/*.toml). 위젯마다 표면 하나.
 //!
 //! 스크린세이버 모드면 키를 누르거나 마우스를 움직이는 순간 끝난다.
 
 mod gpu;
 
 use crate::args::Args;
-use crate::panel::Painter;
 use crate::status::{self, Herdr, Summary};
+use crate::theme::{self, Theme};
+use crate::widget::{self, Content, Ctx, Widget, render::Renderer};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
@@ -58,17 +59,21 @@ struct Full {
     catcher_drawn: bool,
 }
 
-struct Panel {
+/// One widget on one monitor
+struct WidgetSurf {
+    idx: usize,
     layer: LayerSurface,
     size: (u32, u32),
     configured: bool,
     scale: i32,
+    /// What is on screen now (None = must redraw)
+    last: Option<Content>,
 }
 
 struct PerOutput {
     output: wl_output::WlOutput,
     full: Option<Full>,
-    panel: Option<Panel>,
+    widgets: Vec<WidgetSurf>,
 }
 
 struct App {
@@ -87,10 +92,10 @@ struct App {
     pointer: Option<wl_pointer::WlPointer>,
 
     gpu: Option<gpu::Gpu>,
-    painter: Painter,
+    renderer: Renderer,
+    widgets: Vec<Widget>,
+    theme: Theme,
     herdr: Option<Herdr>,
-    show_panel: bool,
-    panel_anchor: Anchor,
 
     screensaver: bool,
     started: Instant,
@@ -98,14 +103,22 @@ struct App {
     exit: bool,
 }
 
-fn panel_anchor(pos: &str) -> Anchor {
-    match pos {
-        "bottom-left" => Anchor::BOTTOM | Anchor::LEFT,
-        "top-right" => Anchor::TOP | Anchor::RIGHT,
-        "top-left" => Anchor::TOP | Anchor::LEFT,
-        "bottom-center" => Anchor::BOTTOM,
-        _ => Anchor::BOTTOM | Anchor::RIGHT,
+/// "bottom-right" -> anchored edges. The widget's margin applies to those edges.
+fn anchor_of(pos: &str) -> Anchor {
+    let mut a = Anchor::empty();
+    if pos.contains("top") {
+        a |= Anchor::TOP;
     }
+    if pos.contains("bottom") {
+        a |= Anchor::BOTTOM;
+    }
+    if pos.contains("left") {
+        a |= Anchor::LEFT;
+    }
+    if pos.contains("right") {
+        a |= Anchor::RIGHT;
+    }
+    a // "center" (or anything else) = no edge: centred on the monitor
 }
 
 pub fn run(args: &Args, mode: Mode) -> io::Result<()> {
@@ -149,10 +162,14 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
         keyboard: None,
         pointer: None,
         gpu: (mode == Mode::Gpu).then(|| gpu::Gpu::new(&scene, scale)),
-        painter: Painter::new(),
-        show_panel: !args.has("--no-panel"),
+        renderer: Renderer::new(),
+        widgets: if args.has("--no-panel") || args.has("--no-widgets") {
+            Vec::new()
+        } else {
+            widget::load().into_iter().map(Widget::new).collect()
+        },
+        theme: theme::load(),
         herdr,
-        panel_anchor: panel_anchor(&cfg.panel_position),
         screensaver: args.has("--screensaver"),
         started: Instant::now(),
         pointer_origin: None,
@@ -161,8 +178,8 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
 
     let frame = Duration::from_secs_f64(1.0 / fps as f64);
     let mut next = Instant::now();
-    let mut last_panel = Instant::now() - Duration::from_secs(10);
-    let mut last_groups: Option<status::Groups> = None;
+    let mut theme_stamp = theme::stamp();
+    let mut theme_checked = Instant::now();
     while !app.exit {
         let wait = next.saturating_duration_since(Instant::now());
         if let Err(e) = event_loop.dispatch(Some(wait), &mut app) {
@@ -190,13 +207,17 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
         if app.mode == Mode::Gpu {
             app.draw_scenes(groups.as_ref().map(Summary::of).unwrap_or_default());
         }
-        // 패널: 넘치는 줄이 흐를 때는 매 프레임, 아니면 상태가 바뀌거나 1초마다(시계)
-        let animating = app.painter.animating(groups.as_ref());
-        if app.show_panel && (animating || groups != last_groups || last_panel.elapsed() >= Duration::from_secs(1)) {
-            app.draw_panels(groups.as_ref(), &qh);
-            last_panel = now;
-            last_groups = groups;
+        // Omarchy 테마가 바뀌면 위젯을 새 테마로 다시 그린다
+        if theme_checked.elapsed() >= Duration::from_secs(2) {
+            theme_checked = now;
+            let st = theme::stamp();
+            if st != theme_stamp {
+                theme_stamp = st;
+                app.theme = theme::load();
+                app.screens.iter_mut().flat_map(|s| &mut s.widgets).for_each(|w| w.last = None);
+            }
         }
+        app.draw_widgets(groups.as_ref());
         app.draw_catchers(&qh);
     }
     for c in &mut children {
@@ -211,7 +232,9 @@ impl App {
         if self.screens.iter().any(|s| s.output == output) {
             return;
         }
-        let scale = self.outputs.info(&output).map(|i| i.scale_factor).unwrap_or(1);
+        let info = self.outputs.info(&output);
+        let scale = info.as_ref().map(|i| i.scale_factor).unwrap_or(1);
+        let out_name = info.and_then(|i| i.name);
         // 전체화면 표면 (GPU 장면 또는 투명 입력 막)
         let ns = if self.mode == Mode::Gpu { "omaafk-scene" } else { "omaafk-catcher" };
         let surface = self.compositor.create_surface(qh);
@@ -227,25 +250,36 @@ impl App {
         layer.commit();
         let full = Full { layer, size: (0, 0), configured: false, target: None, catcher_drawn: false };
 
-        // 유리 패널 (나중에 만들어서 위에 놓인다). 입력은 통과시킨다.
-        let panel = self.show_panel.then(|| {
+        // 위젯 (나중에 만들어서 장면 위에 놓인다). 입력은 통과시킨다.
+        let groups = self.herdr.as_ref().map(Herdr::groups);
+        let cx = Ctx { groups: groups.as_ref(), afk: self.started.elapsed() };
+        let mut widgets = Vec::new();
+        for (idx, w) in self.widgets.iter().enumerate() {
+            if !w.spec.on_output(out_name.as_deref()) {
+                continue;
+            }
             let surface = self.compositor.create_surface(qh);
             if let Ok(r) = Region::new(&self.compositor) {
                 surface.set_input_region(Some(r.wl_region()));
             }
             surface.set_buffer_scale(scale);
-            let layer =
-                self.layer_shell.create_layer_surface(qh, surface, Layer::Overlay, Some("omaafk-panel"), Some(&output));
-            let empty = Vec::new();
-            let (w, h) = self.painter.size(self.herdr.as_ref().map(|_| &empty));
-            layer.set_anchor(self.panel_anchor);
-            layer.set_margin(36, 40, 40, 40);
+            let layer = self.layer_shell.create_layer_surface(
+                qh,
+                surface,
+                Layer::Overlay,
+                Some("omaafk-widget"),
+                Some(&output),
+            );
+            let (w_, h_) = self.renderer.size(&w.content(&cx), &self.theme, &w.spec);
+            let [mx, my] = w.spec.margin;
+            layer.set_anchor(anchor_of(&w.spec.anchor));
+            layer.set_margin(my, mx, my, mx);
             layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-            layer.set_size(w, h);
+            layer.set_size(w_, h_);
             layer.commit();
-            Panel { layer, size: (w, h), configured: false, scale }
-        });
-        self.screens.push(PerOutput { output, full: Some(full), panel });
+            widgets.push(WidgetSurf { idx, layer, size: (w_, h_), configured: false, scale, last: None });
+        }
+        self.screens.push(PerOutput { output, full: Some(full), widgets });
     }
 
     fn draw_scenes(&mut self, s: Summary) {
@@ -264,29 +298,46 @@ impl App {
         }
     }
 
-    fn draw_panels(&mut self, groups: Option<&status::Groups>, _qh: &QueueHandle<Self>) {
-        for scr in &mut self.screens {
-            let Some(p) = scr.panel.as_mut().filter(|p| p.configured) else { continue };
-            let want = self.painter.size(groups);
-            if want != p.size {
-                p.size = want;
-                p.layer.set_size(want.0, want.1);
-                p.layer.commit();
-                p.configured = false; // 새 크기로 configure 를 받은 뒤 그린다
+    fn draw_widgets(&mut self, groups: Option<&status::Groups>) {
+        if self.widgets.is_empty() {
+            return;
+        }
+        let t = self.started.elapsed().as_secs_f32();
+        let cx = Ctx { groups, afk: self.started.elapsed() };
+        let contents: Vec<Content> = self.widgets.iter().map(|w| w.content(&cx)).collect();
+        let (renderer, theme, pool) = (&self.renderer, &self.theme, &mut self.pool);
+        for ws in self.screens.iter_mut().flat_map(|s| &mut s.widgets) {
+            if !ws.configured {
                 continue;
             }
-            let pm = self.painter.paint(groups, p.scale as f32);
+            let spec = &self.widgets[ws.idx].spec;
+            let content = &contents[ws.idx];
+            let want = renderer.size(content, theme, spec);
+            if want != ws.size {
+                ws.size = want;
+                ws.layer.set_size(want.0, want.1);
+                ws.layer.commit();
+                ws.configured = false; // 새 크기로 configure 를 받은 뒤 그린다
+                ws.last = None;
+                continue;
+            }
+            // 바뀐 게 없고 움직이는 것도 없으면 그대로 둔다
+            if ws.last.as_ref() == Some(content) && !renderer.animating(content, theme, spec) {
+                continue;
+            }
+            let pm = renderer.paint(content, theme, spec, t, ws.scale as f32);
             let (w, h) = (pm.width() as i32, pm.height() as i32);
-            let Ok((buffer, canvas)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { continue };
+            let Ok((buffer, canvas)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { continue };
             // tiny-skia: premultiplied RGBA -> Wayland ARGB8888 (little-endian BGRA)
             for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(pm.data().as_chunks::<4>().0) {
                 *dst = [src[2], src[1], src[0], src[3]];
             }
-            let surf = p.layer.wl_surface();
-            surf.set_buffer_scale(p.scale);
+            let surf = ws.layer.wl_surface();
+            surf.set_buffer_scale(ws.scale);
             surf.damage_buffer(0, 0, w, h);
             if buffer.attach_to(surf).is_ok() {
-                p.layer.commit();
+                ws.layer.commit();
+                ws.last = Some(content.clone());
             }
         }
     }
@@ -326,9 +377,10 @@ impl CompositorHandler for App {
         surface: &wl_surface::WlSurface,
         factor: i32,
     ) {
-        for scr in &mut self.screens {
-            if let Some(p) = scr.panel.as_mut().filter(|p| p.layer.wl_surface() == surface) {
-                p.scale = factor.max(1);
+        for ws in self.screens.iter_mut().flat_map(|s| &mut s.widgets) {
+            if ws.layer.wl_surface() == surface {
+                ws.scale = factor.max(1);
+                ws.last = None;
             }
         }
     }
@@ -379,9 +431,7 @@ impl LayerShellHandler for App {
             if scr.full.as_ref().is_some_and(|f| &f.layer == layer) {
                 scr.full = None;
             }
-            if scr.panel.as_ref().is_some_and(|p| &p.layer == layer) {
-                scr.panel = None;
-            }
+            scr.widgets.retain(|w| &w.layer != layer);
         }
         if self.screens.iter().all(|s| s.full.is_none()) {
             self.exit = true;
@@ -417,8 +467,9 @@ impl LayerShellHandler for App {
                     }
                 }
             }
-            if let Some(p) = scr.panel.as_mut().filter(|p| &p.layer == layer) {
-                p.configured = true;
+            for ws in scr.widgets.iter_mut().filter(|w| &w.layer == layer) {
+                ws.configured = true;
+                ws.last = None;
             }
         }
     }
