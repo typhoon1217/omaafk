@@ -2,20 +2,21 @@
 //! Worked out on the CPU once a frame; scene.wgsl draws it from `Uniforms::betta`.
 //!
 //! It keeps to what the agents are doing: while any work it patrols the tank, faster the more
-//! work; when all are idle or done it rests by the fern on the branch; when one
+//! work; when all are idle or done it rests by the driftwood; when one
 //! needs a hand it comes to the front of the glass and flares. Now and then it goes up for air.
 
 /// The backdrop is 16:9. Positions here are in backdrop units: x 0..ASPECT, y 0..1 (up).
 pub const ASPECT: f32 = 16.0 / 9.0;
 
-// Places in the tank picture (uv, y up): the surface, the sand, a spot by the fern on the
-// branch where it rests, and open water in front, where nothing hides it
-const SURFACE: f32 = 0.99;
-const FLOOR: f32 = 0.08;
-const NOOK: [f32; 2] = [0.475, 0.66];
-const FRONT: [f32; 2] = [0.42, 0.43];
-/// It swims between the first two; now and then up to the third, slipping behind the plants
-const SPAN: [f32; 3] = [0.20, 0.53, 0.61];
+// Places in the tank picture (uv, y up): the surface at the front glass and where it meets the
+// back one, the carpet, a spot by the driftwood where it rests, and open water in front
+const SURFACE: f32 = 0.945;
+const CEILING: f32 = 0.86;
+const FLOOR: f32 = 0.16;
+const NOOK: [f32; 2] = [0.66, 0.46];
+const FRONT: [f32; 2] = [0.73, 0.57];
+/// It swims between the first two; now and then up to the third, slipping behind the driftwood
+const SPAN: [f32; 3] = [0.44, 0.84, 0.26];
 
 // From scenes/blender/betta.py: the clips' first layer and length in the atlas, and how far
 // right of a frame's centre the body's middle sits, in frame widths (heading right)
@@ -23,12 +24,12 @@ const SWIM: (f32, f32) = (0.0, 16.0);
 const HOVER: (f32, f32) = (16.0, 16.0);
 const TURN: (f32, f32) = (32.0, 24.0);
 const FLARE: (f32, f32) = (56.0, 12.0);
-const BODY_OFFSET: f32 = 0.1538;
+const BODY_OFFSET: f32 = 0.1377;
 
-/// A frame's size, in backdrop heights, when the betta is at the front of the tank
-const SIZE: f32 = 0.41;
+/// A frame's width, in backdrop heights, when the betta is at the front of the tank
+const SIZE: f32 = 0.60;
 const TURN_SECS: f32 = 1.25;
-const FADE_SECS: f32 = 0.3;
+const FADE_SECS: f32 = 0.22;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Clip {
@@ -125,7 +126,7 @@ impl Betta {
     }
 
     fn size(&self) -> f32 {
-        SIZE * (1.0 - 0.35 * self.z)
+        SIZE * (1.0 - 0.30 * self.z)
     }
 
     /// The part of the backdrop a screen of this aspect shows (cover fit): x0, x1, y0, y1
@@ -144,8 +145,8 @@ impl Betta {
         let s = self.size();
         let x0 = view[0] + 0.45 * s;
         let x1 = (view[1] - 0.45 * s).max(x0);
-        let y0 = (FLOOR + 0.36 * s).max(view[2] + 0.36 * s);
-        let y1 = (SURFACE - 0.28 * s).min(view[3] - 0.28 * s).max(y0);
+        let y0 = (FLOOR + 0.30 * s).max(view[2] + 0.36 * s);
+        let y1 = (CEILING - 0.26 * s).min(view[3] - 0.28 * s).max(y0);
         [x0, x1, y0, y1]
     }
 
@@ -153,7 +154,7 @@ impl Betta {
         let peek = self.rand() < 0.12;
         let x = ASPECT * if peek { SPAN[2] } else { SPAN[0] + (SPAN[1] - SPAN[0]) * self.rand() };
         let b = self.bounds(view);
-        let low = if peek { 0.6 } else { 0.05 };
+        let low = if peek { 0.7 } else { 0.0 };
         let y = b[2] + (b[3] - b[2]) * (low + (0.95 - low) * self.rand());
         self.target = [x.clamp(b[0], b[1]), y];
         self.z_to = 0.7 * self.rand();
@@ -184,7 +185,10 @@ impl Betta {
             }
             if mode == Mode::Air {
                 let b = self.bounds(view);
-                self.target = [(self.pos[0] + 0.1 * self.facing).clamp(b[0], b[1]), SURFACE - 0.20 * self.size()];
+                self.target = [
+                    (self.pos[0] + 0.1 * self.facing).clamp(b[0], b[1]),
+                    (SURFACE - 0.13 * self.size()).min(view[3] - 0.13 * self.size()),
+                ];
             }
         }
         self.air_in -= dt;
@@ -224,7 +228,8 @@ impl Betta {
         }
         // keep the target inside the view (the screen's aspect may have changed)
         let b = self.bounds(view);
-        self.target = [self.target[0].clamp(b[0], b[1]), self.target[1].clamp(b[2], b[3] + 0.1 * self.size())];
+        let top = b[3].max(SURFACE - 0.13 * self.size()).min(view[3]);
+        self.target = [self.target[0].clamp(b[0], b[1]), self.target[1].clamp(b[2], top)];
 
         // turning round to face where it's going
         let to = [self.target[0] - self.pos[0], self.target[1] - self.pos[1]];
@@ -272,7 +277,7 @@ impl Betta {
         }
         let b = self.bounds(view);
         self.pos[0] = self.pos[0].clamp(b[0], b[1]);
-        self.pos[1] = self.pos[1].clamp(b[2], b[3] + 0.1 * self.size());
+        self.pos[1] = self.pos[1].clamp(b[2], top);
         self.z += (self.z_to - self.z).clamp(-0.06 * dt, 0.06 * dt);
 
         // nose up or down with the way it's going, the opposite way on screen when it heads left
@@ -339,7 +344,7 @@ impl Betta {
     }
 
     /// For the shader: [centre x, centre y, size, tilt], [layer a, layer b, mix, mirror],
-    /// the same for the clip fading out, [its weight, depth 0 front..1 back, 0, 0]
+    /// the same for the clip fading out, [its weight, depth 0 front..1 back, velocity x, y]
     pub fn params(&self) -> [[f32; 4]; 4] {
         let s = self.size();
         // the frame's centre, from the body's: the body sits right of centre when heading right
@@ -357,7 +362,7 @@ impl Betta {
             [cx, self.pos[1], s, self.tilt],
             [cur.a, cur.b, cur.f, m(&cur)],
             [old.a, old.b, old.f, m(&old)],
-            [w, self.z, 0.0, 0.0],
+            [w, self.z, self.vel[0], self.vel[1]],
         ]
     }
 }

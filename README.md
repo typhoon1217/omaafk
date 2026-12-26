@@ -21,7 +21,7 @@ It replaces Omarchy's screensaver and **never locks**, so your SSH sessions and 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one betta in a planted tank, brought to life from a photo; it patrols while agents work and flares at the glass when one is blocked</td>
+<td width="50%"><img src="docs/media/gpu-aquarium.webp" alt="GPU aquarium"><br><b>gpu · aquarium</b>: one betta in a planted tank; it patrols while agents work and flares at the glass when one is blocked</td>
 <td width="50%"><img src="docs/media/valley.webp" alt="GPU mountain stream"><br><b>gpu · valley</b>: a forest stream from above, one leaf per agent riding the current; a blocked one is pinned on a rock</td>
 </tr>
 <tr>
@@ -45,7 +45,7 @@ If [herdr](https://github.com/herdrdev/herdr) is installed, omaafk reads `herdr-
 | | nothing running | agents working | an agent is blocked |
 |---|---|---|---|
 | fire | calm | burns higher | coals pulse |
-| aquarium (gpu) | the betta rests by the fern | it patrols the tank, faster with more agents | it comes to the front and flares |
+| aquarium (gpu) | the betta rests by the driftwood | it patrols the tank, faster with more agents | it comes to the front and flares |
 | valley (gpu) | a few autumn leaves drift | green leaves race down a faster stream | its red leaf is pinned on a rock, trembling |
 | aquarium (ascii) | six lazy fish | fish dart around | its fish rises and blinks red |
 | pet | sleeps (`z Z z`) | chases a ball | barks `WOOF!` |
@@ -192,7 +192,7 @@ Measured on a Ryzen 7 5800H laptop (Vega iGPU driving a 1080p panel):
 |---|---|---|---|
 | Omarchy desktop with animated wallpaper | 25% | | the baseline omaafk replaces |
 | `gpu` fire / aurora | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
-| `gpu` aquarium / valley | 11–25% | 2–10% of one core | water at 1/2 resolution; the aquarium's betta and plants are drawn at full resolution |
+| `gpu` aquarium / valley | 23–25% | 2–10% of one core | water at 1/2 resolution; the aquarium's betta and plants are drawn at full resolution |
 | `video` (1080p HEVC) | 11% | 5% (mpv) | hardware decode on the GPU that drives the display |
 | `ascii` | | 2% | only changed cells are redrawn |
 
@@ -210,12 +210,13 @@ blender -b out/fireplace.blend -P fireplace.py -- render
 ../make-loop.sh out/frames fireplace.mp4    # crossfades the seam so it loops forever
 ```
 
-The aquarium starts from two openly licensed photos ([credits](src/wl/aquarium/CREDITS.md)). The betta is cut out, laid on a mesh in Blender and made to swim, hover, turn and flare; the tank's plants are lifted off their background so the betta can pass behind them. The shader draws the water:
+The aquarium's betta, plants and empty tank are pictures generated with Google Gemini ([credits](src/wl/aquarium/CREDITS.md)), each cut out on its own. The plants are set at eight depths that sway one by one, and give way when the betta swims past; the betta is laid on a mesh in Blender and made to swim, hover, turn and flare, rowing with its breast fins. The shader adds the rippling surface with its reflections, the light and the bubbles:
 
 ```sh
-python3 scenes/blender/tank_cut.py tank.jpg /tmp/tank      # needs numpy and Pillow
-python3 scenes/blender/betta_cut.py betta.jpg /tmp/cut.png
-blender -b -P scenes/blender/betta.py -- /tmp/cut.png /tmp/betta
+python3 scenes/blender/tank.py PICTURES /tmp/tank          # needs numpy and Pillow
+python3 scenes/blender/cut.py PICTURES/betta_nopec.png /tmp/fish.png
+python3 scenes/blender/cut.py PICTURES/pec.png /tmp/pec.png
+blender -b -P scenes/blender/betta.py -- /tmp/fish.png /tmp/pec.png /tmp/betta
 scenes/blender/pack.sh /tmp/tank /tmp/betta                # writes src/wl/aquarium/*.webp
 ```
 
@@ -230,4 +231,4 @@ The runtime is all Rust. The only external processes are herdr, mpv, foot and th
 
 ## License
 
-MIT for the code. The aquarium's pictures are adapted from photos by Lerdsuwa (CC BY-SA 3.0) and Georg Pirrung (CC BY 3.0) and keep those licences: see [CREDITS.md](src/wl/aquarium/CREDITS.md).
+MIT. The aquarium's pictures were generated with Google Gemini: see [CREDITS.md](src/wl/aquarium/CREDITS.md).

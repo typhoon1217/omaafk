@@ -11,14 +11,14 @@ struct U {
     _p1: f32,
     agents: array<vec4f, 4>, // 에이전트마다 1 idle, 2 working, 3 done, 4 blocked
     // the aquarium's betta, from betta.rs params: (centre x, y, size, tilt), (layer a, layer b,
-    // mix, mirrored), the same for the clip fading out, (its weight, depth, -, -)
+    // mix, mirrored), the same for the clip fading out, (its weight, depth, velocity)
     betta: array<vec4f, 4>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 // the aquarium's pictures (scenes/blender/, src/wl/aquarium/CREDITS.md); one blank texel in other scenes
 @group(0) @binding(1) var betta_tex: texture_2d_array<f32>;
 @group(0) @binding(2) var pic_smp: sampler;
-@group(0) @binding(3) var plants_tex: texture_2d<f32>;
+@group(0) @binding(3) var plants_tex: texture_2d_array<f32>;
 @group(0) @binding(4) var masks_tex: texture_2d<f32>;
 
 struct VOut {
@@ -272,14 +272,15 @@ fn stones(p: vec2f, px: f32, light: vec3f, wet: f32) -> vec4f {
 }
 
 // ---- aquarium ----------------------------------------------------------------
-// One betta in a planted tank. The plants and sand are cut from a photo, so the betta passes
-// behind them; the betta's clips are a photo brought to life in Blender. The rest is worked out
-// here: the water's glow, light rippling over the bottom, shafts from the surface, the plants'
-// sway, bubbles and motes. Pictures hold display values, so
-// everything below blends in display space, without tonemap().
+// One betta in a planted tank. The empty tank, each depth of plants and the betta's clips are
+// pictures (scenes/blender/). What makes it water is worked out here: every depth sways on its
+// own and gives way when the betta swims by, the surface ripples and mirrors what is under it,
+// light dances over the leaves, bubbles rise. Pictures hold display values, so everything blends
+// in display space, without tonemap().
 
 const TANK_ASPECT: f32 = 16.0 / 9.0;
-const TANK_SURFACE: f32 = 1.0;
+const SURF_BACK: f32 = 0.795;  // the surface seen from below: where it meets the back glass ..
+const SURF_FRONT: f32 = 0.955; // .. and the front one
 
 /// Screen uv to the tank picture's uv (both y up): cover the screen, cropping what's over
 fn tank_uv(uv: vec2f) -> vec2f {
@@ -289,51 +290,34 @@ fn tank_uv(uv: vec2f) -> vec2f {
     return vec2f(0.5 + (uv.x - 0.5) * u.aspect / TANK_ASPECT, uv.y);
 }
 
-/// Open water at p: lit from above, brightest under the lamp, deepening toward the bottom
-fn water(p: vec2f) -> vec3f {
-    let q = vec2f((p.x - 0.86) * 0.62, 1.12 - p.y);
-    let d = clamp(length(q) / 1.18, 0.0, 1.0);
-    var c = mix(vec3f(0.80, 0.97, 0.92), vec3f(0.42, 0.80, 0.80), smoothstep(0.0, 0.42, d));
-    c = mix(c, vec3f(0.13, 0.50, 0.62), smoothstep(0.22, 0.78, d));
-    return mix(c, vec3f(0.04, 0.25, 0.40), smoothstep(0.60, 1.0, d));
-}
-
-/// First pass, at low resolution: the light. rgb is added (shafts, motes, the surface), a is
-/// how strongly the caustics fall on what's there.
+/// First pass, at low resolution: the light. rgb is added (shafts, specks in the water), a is
+/// the dancing light, for the second pass to lay over the plants.
 @fragment
 fn fs_aquarium(in: VOut) -> @location(0) vec4f {
     let b = tank_uv(in.uv);
     let p = vec2f(b.x * TANK_ASPECT, b.y);
     let t = u.time;
-    let mask = textureSampleLevel(masks_tex, pic_smp, vec2f(b.x, 1.0 - b.y), 0.0);
+    // squeezed toward the bottom, where it lies on the ground
+    let ca = caustic(vec2f(p.x * 6.5, p.y * mix(20.0, 7.0, smoothstep(0.1, 0.4, p.y))), t * 1.1);
 
-    // on the sand the pattern is foreshortened
-    let ca = caustic(vec2f(p.x * 8.0, p.y * 26.0), t * 1.2) * mask.r;
+    let sx = p.x + (1.0 - p.y) * 0.16;
+    var shafts = pow(noise(vec2f(sx * 5.0, t * 0.10)), 2.5) + pow(noise(vec2f(sx * 14.0 + 3.0, t * 0.17)), 3.0) * 0.5;
+    shafts *= smoothstep(0.1, 0.7, p.y) * smoothstep(0.84, 0.76, p.y);
+    var add = vec3f(0.95, 1.0, 0.94) * shafts * 0.075;
 
-    let sx = p.x + (1.0 - p.y) * 0.28;
-    var shafts = pow(noise(vec2f(sx * 4.0, t * 0.09)), 2.5) * 0.9 + pow(noise(vec2f(sx * 11.0 + 3.0, t * 0.15)), 3.0) * 0.5;
-    shafts *= smoothstep(0.05, 0.95, p.y);
-    var add = vec3f(0.55, 0.85, 0.80) * shafts * 0.17;
-
-    // the surface, just out of sight, glittering down
-    let top = smoothstep(0.90, 1.0, p.y);
-    if (top > 0.0) {
-        add += vec3f(0.45, 0.75, 0.75) * caustic(vec2f(p.x * 5.0, p.y * 20.0), t * 1.2) * top * top * 0.16;
-    }
-
-    // motes drifting in two depths
+    // specks drifting in two depths
     for (var m = 0; m < 2; m++) {
-        let g = p * select(26.0, 48.0, m == 1) + vec2f(t * 0.10 * (1.0 + f32(m)), sin(t * 0.12 + f32(m)) * 1.2 - t * 0.08);
+        let g = p * select(24.0, 46.0, m == 1) + vec2f(t * 0.07 * (1.0 + f32(m)), sin(t * 0.12 + f32(m)) * 1.2 - t * 0.05);
         let id = floor(g);
         let off = vec2f(hash(id + 7.0), hash(id + 13.0)) - 0.5;
-        let on = step(0.978, hash(id + f32(m) * 31.0));
-        add += vec3f(0.6, 0.75, 0.7) * on * smoothstep(0.16, 0.0, length(fract(g) - 0.5 - off * 0.6)) * 0.22;
+        let on = step(0.982, hash(id + f32(m) * 31.0));
+        add += vec3f(0.9, 1.0, 0.95) * on * smoothstep(0.10, 0.0, length(fract(g) - 0.5 - off * 0.6)) * 0.20 * step(p.y, SURF_BACK);
     }
     return vec4f(add, ca);
 }
 
 fn betta_layer(q: vec2f, f: vec4f, lod: f32) -> vec4f {
-    let c = vec2f(select(q.x, -q.x, f.w > 0.5) + 0.5, 0.5 - q.y);
+    let c = vec2f(select(q.x, -q.x, f.w > 0.5) + 0.5, 0.5 - q.y * 4.0 / 3.0);
     return mix(textureSampleLevel(betta_tex, pic_smp, c, i32(f.x), lod), textureSampleLevel(betta_tex, pic_smp, c, i32(f.y), lod), f.z);
 }
 
@@ -341,10 +325,10 @@ fn betta_layer(q: vec2f, f: vec4f, lod: f32) -> vec4f {
 fn betta_at(p: vec2f, px: f32) -> vec4f {
     let b = u.betta[0];
     let q = rot(-b.w) * ((p - b.xy) / b.z);
-    if (max(abs(q.x), abs(q.y)) > 0.498) {
+    if (abs(q.x) > 0.498 || abs(q.y) > 0.373) {
         return vec4f(0.0);
     }
-    let lod = max(log2(512.0 * px / b.z), 0.0);
+    let lod = max(log2(768.0 * px / b.z), 0.0);
     var c = betta_layer(q, u.betta[1], lod);
     let old = u.betta[3].x;
     if (old > 0.0) {
@@ -353,55 +337,140 @@ fn betta_at(p: vec2f, px: f32) -> vec4f {
     return c;
 }
 
+/// How far the water has carried a leaf at p, standing h above its root: slow swells crossing
+/// the tank, each stem a little out of step, and the wash of the betta going by.
+fn sway(p: vec2f, h: f32, ph: f32) -> vec2f {
+    let t = u.time;
+    let k = pow(max(h, 0.0), 1.35);
+    let swell = sin(t * 0.60 + p.x * 3.1 + ph) * 0.55 + sin(t * 0.97 + p.x * 8.3 + ph * 2.3) * 0.30;
+    let stem = sin(t * 1.55 + p.x * 31.0 + p.y * 5.0 + ph) * 0.13 + sin(t * 2.3 + p.x * 57.0 - p.y * 17.0) * 0.05;
+    let d = p - u.betta[0].xy - vec2f(0.0, 0.02);
+    let wash = u.betta[3].zw * exp(-dot(d, d) / 0.035);
+    let x = (swell + stem) * k * 0.045 + wash.x * min(h * 2.0, 1.0) * 0.16;
+    return vec2f(x, -abs(x) * 0.25 + wash.y * min(h * 2.0, 1.0) * 0.08);
+}
+
+fn plants(p: vec2f, layer: i32, off: vec2f, lod: f32) -> vec4f {
+    let q = p - off;
+    return textureSampleLevel(plants_tex, pic_smp, vec2f(q.x / TANK_ASPECT, 1.0 - q.y), layer, lod);
+}
+
 @group(1) @binding(0) var low_tex: texture_2d<f32>;
 @group(1) @binding(1) var low_smp: sampler;
 
-/// Second pass, at screen resolution: tank, betta and front plants under that light
+/// Second pass, at screen resolution: the tank from the back glass to the lens
 @fragment
 fn fs_aquarium_comp(in: VOut) -> @location(0) vec4f {
     let light = textureSample(low_tex, low_smp, vec2f(in.uv.x, 1.0 - in.uv.y));
     let b = tank_uv(in.uv);
     let p = vec2f(b.x * TANK_ASPECT, b.y);
     let px = max(abs(dpdx(p.x)), 1e-6);
+    let lod = max(log2(1152.0 * px), 0.0);
     let t = u.time;
-    let tc = vec2f(b.x, 1.0 - b.y);
-    let mask = textureSampleLevel(masks_tex, pic_smp, tc, 0.0);
+    let ca = light.a;
+    // the eye drifts a hair from side to side, and the depths slide over each other
+    let eye = vec2f(sin(t * 0.09) * 0.005 + sin(t * 0.053) * 0.003, 0.0);
+    let mist = vec3f(0.80, 0.90, 0.87);
 
-    // plants lean with the slow water, their tips most
-    let wave = 0.0040 * sin(t * 0.55 + p.x * 3.0 + p.y * 2.0) + 0.0016 * sin(t * 1.25 + p.x * 11.0 + p.y * 5.0);
-    let off = vec2f(wave * mask.g * smoothstep(0.0, 0.03, b.x) * smoothstep(1.0, 0.97, b.x), 0.0);
-    var col = water(p);
+    // ripples run over the surface, finer and slower toward the back glass
+    let near = clamp((p.y - SURF_BACK) / (SURF_FRONT - SURF_BACK), 0.0, 1.0);
+    let rows = 9.0 / (0.16 + near);
+    var rip = vec2f(0.0);
+    if (p.y > SURF_BACK - 0.02 && p.y < SURF_FRONT + 0.02) {
+        let r = vec2f(p.x * mix(9.0, 4.0, near), rows);
+        rip = vec2f(noise(r + vec2f(t * 0.35, t * 0.5)), noise(r * 1.9 + vec2f(-t * 0.45, t * 0.7) + 9.0)) - 0.5;
+    }
+    let edge = SURF_BACK + rip.x * 0.006 + sin(p.x * 7.0 + t * 0.8) * 0.0018;
+    let above = p.y > edge;
 
-    // bubbles from an airstone in the sand
-    for (var i = 0; i < 9; i++) {
-        let fi = f32(i);
-        let ph = fract(t * (0.10 + 0.03 * h1(i, 51)) + fi / 9.0);
-        let c = vec2f(0.55 + (sin(ph * 19.0 + fi * 2.0) * 0.006 + (h1(i, 55) - 0.5) * 0.012) * (0.3 + ph), 0.06 + ph * (TANK_SURFACE - 0.06));
-        let r = 0.0028 + 0.0030 * h1(i, 53);
-        let d = length(p - c) / r;
-        if (d < 1.3) {
-            let ring = smoothstep(0.55, 0.95, d) * smoothstep(1.0 + px / r, 1.0 - px / r, d);
-            let glint = smoothstep(0.35, 0.0, length((p - c) / r - vec2f(-0.35, 0.4)));
-            col += vec3f(0.55, 0.75, 0.75) * (ring * 0.45 + glint * 0.8);
+    // the empty tank, its surface moving
+    let calm = smoothstep(SURF_BACK - 0.02, SURF_BACK + 0.03, p.y) * smoothstep(SURF_FRONT + 0.02, SURF_FRONT - 0.03, p.y);
+    let gl = smoothstep(0.02, 0.10, b.x) * smoothstep(0.98, 0.90, b.x);
+    var col = plants(p, 8, vec2f(rip.x * 0.050, rip.y * 0.022) * calm * gl - eye * 0.4, lod).rgb;
+    col *= 0.98;
+
+    if (above && p.y < SURF_FRONT) {
+        // the surface is a mirror from below: the plants again, upside down and broken up
+        let q = vec2f(p.x + rip.x * 0.09 * (0.3 + near), edge - (p.y - edge) * 1.7 + rip.y * 0.07);
+        var m = vec4f(0.0);
+        for (var i = 0; i < 3; i++) {
+            let c = plants(q, i, vec2f(0.0), lod + 1.5);
+            m = m * (1.0 - c.a) + c;
         }
+        // and the betta, when it comes up
+        let f = betta_at(vec2f(p.x + rip.x * 0.05, 1.80 - p.y + rip.y * 0.04), px * 3.0);
+        m = m * (1.0 - f.a) + f;
+        let k = 0.62 * smoothstep(0.0, 0.10, near) * smoothstep(1.0, 0.8, near) * gl;
+        col = mix(col, m.rgb * 0.95 + col * (1.0 - m.a), k);
+        // glints where a ripple tips toward the lamp
+        col += vec3f(1.0, 1.0, 0.96) * pow(clamp(rip.x + rip.y + 0.22, 0.0, 1.0), 5.0) * 0.75 * calm * (0.3 + near);
+    } else if (!above) {
+        if (p.y < 0.72) {
+            let c = plants(p, 0, sway(p, p.y - 0.10, 1.0) * 0.5 - eye * 0.7, lod);
+            col = col * (1.0 - c.a) + mix(c.rgb, mist * c.a, 0.26);
+        }
+        let c1 = plants(p, 1, sway(p, p.y - 0.12, 2.6) - eye * 0.5, lod);
+        col = col * (1.0 - c1.a) + mix(c1.rgb * (0.97 + 0.32 * ca), mist * c1.a, 0.13);
+        let c2 = plants(p, 2, sway(p, p.y - 0.10, 4.4) * 0.9 - eye * 0.3, lod);
+        col = col * (1.0 - c2.a) + mix(c2.rgb * (0.97 + 0.42 * ca), mist * c2.a, 0.04);
     }
 
-    let f = betta_at(p, px);
-    if (f.a > 0.0) {
-        // further back it takes on some of the water's colour; ripples of light cross its back
-        let z = u.betta[3].y;
-        let up = clamp((p.y - u.betta[0].y) / u.betta[0].z * 3.0 + 0.6, 0.0, 1.0);
-        let lit = 0.94 + 0.28 * up * caustic(p * 9.0, t * 1.2);
-        let fc = mix(f.rgb * vec3f(0.95, 0.98, 0.97) * lit, water(p) * f.a, 0.05 + z * 0.17);
-        col = col * (1.0 - f.a) + fc;
+    // air given off by the plants, in thin strings
+    if (p.y < SURF_FRONT) {
+        var leaves = array<vec2f, 4>(vec2f(0.36, 0.30), vec2f(0.93, 0.42), vec2f(1.22, 0.24), vec2f(1.58, 0.45));
+        for (var i = 0; i < 14; i++) {
+            let fi = f32(i);
+            let root = leaves[i % 4];
+            let ph = fract(t * (0.085 + 0.03 * h1(i, 51)) + h1(i, 57));
+            let c = vec2f(root.x + (h1(i, 55) - 0.5) * 0.05 + sin(ph * 23.0 + fi * 2.0) * 0.004 * (0.3 + ph), root.y + ph * (0.90 - root.y));
+            let r = (0.0014 + 0.0018 * h1(i, 53)) * (0.8 + 0.5 * ph);
+            let d = length(p - c) / r;
+            if (d < 1.4) {
+                let ring = smoothstep(0.45, 0.95, d) * smoothstep(1.0 + px / r, 1.0 - px / r, d);
+                let glint = smoothstep(0.40, 0.0, length((p - c) / r - vec2f(-0.3, 0.4)));
+                col = col * (1.0 - ring * 0.35) + vec3f(0.9, 1.0, 0.97) * (ring * 0.25 + glint * 0.8);
+            }
+        }
     }
     col += light.rgb;
 
-    let front = textureSampleLevel(plants_tex, pic_smp, tc + off, 0.0);
-    col = col * (1.0 - front.a) + front.rgb * (0.96 + 0.55 * light.a);
+    let f = betta_at(p, px);
+    if (f.a > 0.0) {
+        // light ripples along its back; further off it pales a little
+        let up = clamp((p.y - u.betta[0].y) / u.betta[0].z * 3.0 + 0.55, 0.0, 1.0);
+        let lit = 0.96 + 0.50 * up * caustic(p * 9.0, t * 1.2);
+        col = col * (1.0 - f.a) + mix(f.rgb * 1.08 * lit, mist * f.a, 0.02 + u.betta[3].y * 0.10);
+    }
 
+    if (p.y < 0.72) {
+        let g = textureSampleLevel(masks_tex, pic_smp, vec2f(b.x, 1.0 - b.y), 0.0).r;
+        let c = plants(p, 3, sway(p, 0.30, 0.7) * g * 0.35, lod);
+        col = col * (1.0 - c.a) + c.rgb * (1.0 + 0.50 * ca);
+    }
+    if (p.y < 0.46) {
+        let c = plants(p, 4, sway(p, p.y - 0.08, 5.8) * 1.3 + eye * 0.3, lod);
+        col = col * (1.0 - c.a) + c.rgb * (0.97 + 0.50 * ca);
+    }
+    if (p.y < 0.36) {
+        let c = plants(p, 5, sway(p, p.y - 0.12, 3.3) * 0.7 + eye * 0.5, lod);
+        // the betta's shadow slides over the carpet
+        let s = (p - vec2f(u.betta[0].x, 0.13)) / vec2f(0.17, 0.05);
+        let shade = 1.0 - 0.30 * exp(-dot(s, s));
+        col = col * (1.0 - c.a) + c.rgb * (0.94 + 0.65 * ca) * shade;
+    }
+    if (p.y > 0.62) {
+        // floating plants ride the surface; their roots trail behind
+        let bob = 0.0035 * sin(t * 0.8 + p.x * 4.0) + 0.0015 * sin(t * 1.7 + p.x * 11.0);
+        let c = plants(p, 6, sway(p, 0.945 - p.y, 1.9) * vec2f(2.6, 0.3) + vec2f(0.004 * sin(t * 0.21), bob) + eye * 0.4, lod);
+        col = col * (1.0 - c.a) + c.rgb * (0.96 + 0.20 * ca);
+    }
+    let c7 = plants(p, 7, sway(p, p.y + 0.2, 0.2) * 0.8 + eye * 2.6, max(lod, 1.0));
+    col = col * (1.0 - c7.a) + c7.rgb;
+
+    // the pictures blend a little pale: some of their colour back
+    col = mix(vec3f(dot(col, vec3f(0.30, 0.59, 0.11))), col, 1.12);
     let v = in.uv - 0.5;
-    col *= 1.0 - dot(v, v) * 0.35;
+    col *= 1.0 - dot(v, v) * 0.38;
     // half a step of noise, so the water's gradient shows no bands
     col += (hash(floor(in.pos.xy)) - 0.5) / 255.0;
     return vec4f(col, 1.0);

@@ -124,31 +124,53 @@ fn texture(
 }
 
 /// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the betta's clips as layers
-/// of one array, then the tank's plants and the shader's masks.
+/// of one array, the tank's plants as another, a layer a depth and the empty tank last, and
+/// the shader's masks.
 /// Other scenes get one clear texel for each.
 fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [wgpu::TextureView; 3] {
     let blank = || (1, 1, vec![0u8; 4]);
     let load = |b: &[u8]| if on { webp(b).unwrap_or_else(blank) } else { blank() };
     let (bw, bh, atlas) = load(include_bytes!("aquarium/betta.webp"));
     // 8 frames a row
-    let fs = if on { bw / 8 } else { 1 };
-    let n = if on { (bw / fs) * (bh / fs) } else { 1 };
+    let (fw, fh) = if on { (bw / 8, bw / 8 * 3 / 4) } else { (1, 1) };
+    let n = if on { 8 * (bh / fh) } else { 1 };
     let frames: Vec<Vec<u8>> = (0..n)
         .map(|i| {
-            let (cx, cy) = ((i % 8) * fs, (i / 8) * fs);
-            let mut f = Vec::with_capacity((fs * fs * 4) as usize);
-            for y in 0..fs {
+            let (cx, cy) = ((i % 8) * fw, (i / 8) * fh);
+            let mut f = Vec::with_capacity((fw * fh * 4) as usize);
+            for y in 0..fh {
                 let at = (((cy + y) * bw + cx) * 4) as usize;
-                f.extend_from_slice(&atlas[at..at + (fs * 4) as usize]);
+                f.extend_from_slice(&atlas[at..at + (fw * 4) as usize]);
             }
             f
         })
         .collect();
-    let betta = texture(device, queue, "betta", fs, fs, &frames);
-    let array = betta.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
+    let betta = texture(device, queue, "betta", fw, fh, &frames);
+    let array = |t: wgpu::Texture| {
+        t.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    };
+    let layers: [&[u8]; 9] = [
+        include_bytes!("aquarium/layer_0.webp"),
+        include_bytes!("aquarium/layer_1.webp"),
+        include_bytes!("aquarium/layer_2.webp"),
+        include_bytes!("aquarium/layer_3.webp"),
+        include_bytes!("aquarium/layer_4.webp"),
+        include_bytes!("aquarium/layer_5.webp"),
+        include_bytes!("aquarium/layer_6.webp"),
+        include_bytes!("aquarium/layer_7.webp"),
+        include_bytes!("aquarium/water.webp"),
+    ];
+    // decoding takes a while: a thread each
+    let layers: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = layers.iter().map(|b| s.spawn(|| load(b))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
+    let (pw, ph) = (layers[0].0, layers[0].1);
+    let layers: Vec<Vec<u8>> = layers.into_iter().map(|l| l.2).collect();
+    let plants = texture(device, queue, "plants", pw, ph, &layers);
     let flat = |label: &str, b: &[u8]| {
         let (w, h, d) = load(b);
         texture(device, queue, label, w, h, &[d]).create_view(&wgpu::TextureViewDescriptor {
@@ -156,7 +178,7 @@ fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, on: bool) -> [w
             ..Default::default()
         })
     };
-    [array, flat("plants", include_bytes!("aquarium/front.webp")), flat("masks", include_bytes!("aquarium/aux.webp"))]
+    [array(betta), array(plants), flat("masks", include_bytes!("aquarium/aux.webp"))]
 }
 
 /// 출력(모니터) 하나의 화면
@@ -277,7 +299,7 @@ impl Gpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                tex_entry(3, wgpu::TextureViewDimension::D2),
+                tex_entry(3, wgpu::TextureViewDimension::D2Array),
                 tex_entry(4, wgpu::TextureViewDimension::D2),
             ],
         });

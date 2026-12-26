@@ -1,15 +1,12 @@
 # Aquarium pictures
 
-These images are adapted from photos on Wikimedia Commons and keep those photos' licences;
-the MIT licence of the code does not cover them.
+The betta, the plants, the driftwood and the empty tank were generated with Google Gemini's image
+model (Nano Banana), each on a plain blue backdrop, then cut out, arranged in depth and, for the
+betta, animated on a mesh in Blender. They are not photographs of a real tank.
 
-- `betta.webp`: from [Betta Half Moon](https://commons.wikimedia.org/wiki/File:Betta_Half_Moon.jpg)
-  by Lerdsuwa, licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
-  Changes: cut out of its background, denoised, and animated on a mesh in Blender. This file is
-  under the same CC BY-SA 3.0 licence.
-- `front.webp`, `aux.webp`: from
-  [Forests Underwater](https://commons.wikimedia.org/wiki/File:Forests_Underwater_(122868199).jpeg)
-  by Georg Pirrung, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
-  Changes: cropped, small fish and open water removed, plants and sand kept, colours adjusted.
+- `betta.webp`: the betta's clips, 8 frames a row: swim, hover, turn, flare
+- `layer_0.webp` .. `layer_7.webp`: the plants, back to front
+- `water.webp`: the empty tank
+- `aux.webp`: where the driftwood's leaves are, for the shader
 
-How they were made: `scenes/blender/tank_cut.py`, `betta_cut.py`, `betta.py`, then `pack.sh`.
+How they were made: `scenes/blender/cut.py`, `tank.py`, `betta.py`, then `pack.sh`.

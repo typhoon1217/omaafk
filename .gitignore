@@ -1,3 +1,4 @@
 /target
 /scenes/blender/out/
 *.blend1
+__pycache__/
