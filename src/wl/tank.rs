@@ -9,28 +9,28 @@ use super::betta::{ASPECT, Betta};
 use super::pieces::{self as p, Piece};
 
 /// The tank's depth, in backdrop heights at the front glass
-pub const DEPTH: f32 = 0.95;
+pub const DEPTH: f32 = 0.58;
 
 /// How much smaller things are, this far back
 pub fn scale(z: f32) -> f32 {
-    1.0 / (1.0 + 0.75 * z)
+    1.0 / (1.0 + 0.30 * z)
 }
 
 /// Where the sand is
 pub fn ground(z: f32) -> f32 {
     // steeper near the front, as a floor seen from just above it is
-    0.045 + 0.150 * (1.0 - scale(z)) / (1.0 - scale(1.0))
+    0.098 + 0.136 * (1.0 - scale(z)) / (1.0 - scale(1.0))
 }
 
 /// Where the water ends
 pub fn surface(z: f32) -> f32 {
-    0.912 - 0.131 * (1.0 - scale(z)) / (1.0 - scale(1.0))
+    0.835 - 0.052 * (1.0 - scale(z)) / (1.0 - scale(1.0))
 }
 
 /// Where the side glasses are at this depth, 0..1 across the backdrop
 pub fn walls(z: f32) -> [f32; 2] {
     let k = (1.0 - scale(z)) / (1.0 - scale(1.0));
-    [0.018 + 0.125 * k, 1.050 - 0.120 * k]
+    [0.148 + 0.049 * k, 0.925 - 0.047 * k]
 }
 
 pub struct Thing {
@@ -75,79 +75,79 @@ const fn turf(piece: Piece, x: f32, z: f32) -> Thing {
     Thing { up: -0.018, ..thing(piece, x, z, TURF, 0.0, 0.0) }
 }
 /// How high the lawn stands
-pub const TURF: f32 = 0.080;
+pub const TURF: f32 = 0.064;
 
 /// Everything in the tank, its roots under the sand. The middle is left open, for the betta to come and go
 pub const THINGS: [Thing; 58] = [
     // bushy stems along the back
-    thing(p::LIMNOPHILA, 0.300, 0.93, 0.74, 0.02, 0.8),
-    thing(p::HYGROPHILA, 0.365, 0.89, 0.72, -0.03, 0.8),
-    thing(p::ROTALA, 0.415, 0.94, 0.62, 0.02, 0.8),
-    flipped(thing(p::ROTALA, 0.335, 0.81, 0.50, -0.05, 0.8)),
-    flipped(thing(p::LIMNOPHILA, 0.465, 0.955, 0.40, 0.03, 0.8)),
-    flipped(thing(p::ROTALA, 0.655, 0.95, 0.60, 0.03, 0.8)),
-    thing(p::LUDWIGIA, 0.690, 0.90, 0.72, -0.02, 0.8),
-    flipped(thing(p::HYGROPHILA, 0.762, 0.93, 0.80, 0.03, 0.8)),
-    flipped(thing(p::LUDWIGIA, 0.790, 0.86, 0.42, 0.03, 0.8)),
+    thing(p::LIMNOPHILA, 0.334, 0.93, 0.523, 0.02, 0.8),
+    thing(p::HYGROPHILA, 0.390, 0.89, 0.512, -0.03, 0.8),
+    thing(p::ROTALA, 0.433, 0.94, 0.437, 0.02, 0.8),
+    flipped(thing(p::ROTALA, 0.366, 0.81, 0.362, -0.05, 0.8)),
+    flipped(thing(p::LIMNOPHILA, 0.476, 0.955, 0.281, 0.03, 0.8)),
+    flipped(thing(p::ROTALA, 0.640, 0.95, 0.422, 0.03, 0.8)),
+    thing(p::LUDWIGIA, 0.669, 0.9, 0.511, -0.02, 0.8),
+    flipped(thing(p::HYGROPHILA, 0.732, 0.93, 0.565, 0.03, 0.8)),
+    flipped(thing(p::LUDWIGIA, 0.755, 0.86, 0.300, 0.03, 0.8)),
     // bamboo, from the ground up through the surface
-    stalk(p::BAMBOO_2, 0.385, 0.85, 1.55, -0.012),
-    stalk(p::BAMBOO_3, 0.572, 0.66, 1.42, 0.012),
-    stalk(p::BAMBOO_4, 0.612, 0.77, 1.48, -0.02),
+    stalk(p::BAMBOO_2, 0.408, 0.85, 1.112, -0.012),
+    stalk(p::BAMBOO_3, 0.568, 0.66, 1.060, 0.012),
+    stalk(p::BAMBOO_4, 0.602, 0.77, 1.080, -0.02),
     // sword plants, leaf by leaf: a big one, one by the lantern, and one in the corner
-    thing(p::LEAF_5, 0.278, 0.72, 0.74, 0.02, 0.9),
-    thing(p::LEAF_3, 0.284, 0.68, 0.70, 0.10, 0.9),
-    thing(p::LEAF_7, 0.270, 0.65, 0.66, -0.08, 0.9),
-    thing(p::LEAF_4, 0.287, 0.61, 0.58, 0.30, 0.9),
-    thing(p::LEAF_2, 0.268, 0.58, 0.56, -0.26, 0.9),
-    thing(p::LEAF_8, 0.280, 0.56, 0.54, 0.12, 0.9),
-    thing(p::LEAF_6, 0.264, 0.52, 0.48, -0.42, 0.9),
-    flipped(thing(p::LEAF_1, 0.288, 0.49, 0.44, 0.44, 0.9)),
-    flipped(thing(p::LEAF_8, 0.274, 0.46, 0.36, -0.10, 0.9)),
-    thing(p::LEAF_1, 0.822, 0.60, 0.40, -0.10, 0.9),
-    thing(p::LEAF_3, 0.828, 0.57, 0.40, 0.12, 0.9),
-    thing(p::LEAF_8, 0.825, 0.50, 0.33, 0.02, 0.9),
-    thing(p::LEAF_4, 0.830, 0.47, 0.30, 0.36, 0.9),
-    thing(p::LEAF_2, 0.105, 0.21, 0.40, -0.04, 0.9),
-    flipped(thing(p::LEAF_7, 0.112, 0.18, 0.46, 0.08, 0.9)),
-    thing(p::LEAF_4, 0.116, 0.14, 0.34, 0.26, 0.9),
+    thing(p::LEAF_5, 0.319, 0.72, 0.545, 0.02, 0.9),
+    thing(p::LEAF_3, 0.325, 0.68, 0.520, 0.10, 0.9),
+    thing(p::LEAF_7, 0.314, 0.65, 0.494, -0.08, 0.9),
+    thing(p::LEAF_4, 0.330, 0.61, 0.438, 0.30, 0.9),
+    thing(p::LEAF_2, 0.314, 0.58, 0.425, -0.26, 0.9),
+    thing(p::LEAF_8, 0.325, 0.56, 0.412, 0.12, 0.9),
+    thing(p::LEAF_6, 0.312, 0.52, 0.369, -0.42, 0.9),
+    flipped(thing(p::LEAF_1, 0.334, 0.49, 0.340, 0.44, 0.9)),
+    flipped(thing(p::LEAF_8, 0.323, 0.46, 0.280, -0.10, 0.9)),
+    thing(p::LEAF_1, 0.777, 0.6, 0.302, -0.10, 0.9),
+    thing(p::LEAF_3, 0.781, 0.57, 0.304, 0.12, 0.9),
+    thing(p::LEAF_8, 0.776, 0.5, 0.255, 0.02, 0.9),
+    thing(p::LEAF_4, 0.779, 0.47, 0.233, 0.36, 0.9),
+    thing(p::LEAF_2, 0.198, 0.21, 0.329, -0.04, 0.9),
+    flipped(thing(p::LEAF_7, 0.206, 0.18, 0.380, 0.08, 0.9)),
+    thing(p::LEAF_4, 0.212, 0.14, 0.284, 0.26, 0.9),
     // the lantern
-    Thing { piece: p::LANTERN, x: 0.725, z: 0.51, h: 0.84, up: -0.035, lean: 0.0, flip: false, wide: 1.0, sway: 0.0 },
+    Thing { piece: p::LANTERN, x: 0.694, z: 0.51, h: 0.647, up: -0.035, lean: 0.0, flip: false, wide: 1.0, sway: 0.0 },
     // low bushes in the lawn
-    bush(p::CRYPT, 0.345, 0.60, 0.25),
-    bush(p::STAUROGYNE, 0.415, 0.62, 0.24),
-    bush(p::ANUBIAS, 0.655, 0.43, 0.23),
-    bush(p::MOSS, 0.790, 0.42, 0.20),
-    flipped(bush(p::CRYPT, 0.875, 0.30, 0.22)),
-    bush(p::STAUROGYNE, 0.930, 0.23, 0.24),
-    bush(p::CRYPT, 0.158, 0.25, 0.20),
-    flipped(bush(p::MOSS, 0.525, 0.72, 0.17)),
+    bush(p::CRYPT, 0.378, 0.6, 0.189),
+    bush(p::STAUROGYNE, 0.436, 0.62, 0.180),
+    bush(p::ANUBIAS, 0.635, 0.43, 0.180),
+    bush(p::MOSS, 0.744, 0.42, 0.157),
+    flipped(bush(p::CRYPT, 0.809, 0.3, 0.178)),
+    bush(p::STAUROGYNE, 0.850, 0.23, 0.196),
+    bush(p::CRYPT, 0.238, 0.25, 0.163),
+    flipped(bush(p::MOSS, 0.528, 0.72, 0.125)),
     // the lawn
-    flipped(turf(p::TURF_4, 0.225, 0.150)),
-    turf(p::TURF_4, 0.530, 0.163),
-    flipped(turf(p::TURF_4, 0.835, 0.176)),
-    turf(p::TURF_1, 0.240, 0.270),
-    flipped(turf(p::TURF_1, 0.500, 0.283)),
-    turf(p::TURF_1, 0.800, 0.296),
-    flipped(turf(p::TURF_2, 0.250, 0.400)),
-    turf(p::TURF_2, 0.550, 0.413),
-    flipped(turf(p::TURF_2, 0.810, 0.426)),
-    turf(p::TURF_3, 0.280, 0.540),
-    flipped(turf(p::TURF_3, 0.530, 0.553)),
-    turf(p::TURF_3, 0.790, 0.566),
-    flipped(turf(p::TURF_4, 0.300, 0.690)),
-    turf(p::TURF_4, 0.510, 0.703),
-    flipped(turf(p::TURF_4, 0.770, 0.716)),
-    turf(p::TURF_1, 0.325, 0.840),
-    flipped(turf(p::TURF_1, 0.550, 0.853)),
-    turf(p::TURF_1, 0.775, 0.866),
+    flipped(turf(p::TURF_4, 0.296, 0.15)),
+    turf(p::TURF_4, 0.533, 0.163),
+    flipped(turf(p::TURF_4, 0.772, 0.176)),
+    turf(p::TURF_1, 0.302, 0.27),
+    flipped(turf(p::TURF_1, 0.509, 0.283)),
+    turf(p::TURF_1, 0.749, 0.296),
+    flipped(turf(p::TURF_2, 0.306, 0.4)),
+    turf(p::TURF_2, 0.549, 0.413),
+    flipped(turf(p::TURF_2, 0.761, 0.426)),
+    turf(p::TURF_3, 0.325, 0.54),
+    flipped(turf(p::TURF_3, 0.533, 0.553)),
+    turf(p::TURF_3, 0.748, 0.566),
+    flipped(turf(p::TURF_4, 0.339, 0.69)),
+    turf(p::TURF_4, 0.515, 0.703),
+    flipped(turf(p::TURF_4, 0.735, 0.716)),
+    turf(p::TURF_1, 0.357, 0.84),
+    flipped(turf(p::TURF_1, 0.549, 0.853)),
+    turf(p::TURF_1, 0.742, 0.866),
     // leaves of Indian almond, fallen on it
-    gear(p::FALLEN_1, 0.480, 0.255, 0.058, 0.004),
-    flipped(gear(p::FALLEN_2, 0.385, 0.160, 0.052, -0.002)),
-    flipped(gear(p::FALLEN_1, 0.560, 0.525, 0.058, 0.006)),
+    gear(p::FALLEN_1, 0.494, 0.255, 0.047, 0.004),
+    flipped(gear(p::FALLEN_2, 0.421, 0.16, 0.043, -0.002)),
+    flipped(gear(p::FALLEN_1, 0.557, 0.525, 0.045, 0.006)),
 ];
 
 /// Where the filter in the backdrop lets its air out: x, y, depth
-pub const OUTLET: [f32; 3] = [0.1937 * ASPECT, 0.424, 0.93];
+pub const OUTLET: [f32; 3] = [0.2391 * ASPECT, 0.444, 0.93];
 
 impl Thing {
     /// Foot x, foot y, width, height on the backdrop
@@ -236,7 +236,7 @@ pub fn quads(b: &Betta) -> Vec<Quad> {
         extra: [0.0, surface(z), 0.0, 0.0],
     });
     let over = 2.0 * surface(z) - y;
-    if over - 0.56 * size < 0.912 {
+    if over - 0.56 * size < surface(0.0) {
         let at = [x, over - 0.56 * size, 1.4 * size, 1.12 * size];
         let more = [z + 0.001, 0.0, 0.0, MIRRORED];
         out.push(Quad { rect: at, uv: [0.0, 1.0, 1.0, 0.0], more, extra: [0.0, surface(z), 0.0, 0.0] });

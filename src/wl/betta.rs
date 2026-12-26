@@ -32,11 +32,11 @@ pub const ASPECT: f32 = 16.0 / 9.0;
 
 // Places in the tank (x 0..1 across, y up, depth): the leaves it rests against, open water in
 // front, and its nest, by a stalk that breaks the surface
-const LEAVES: [[f32; 3]; 4] = [[0.375, 0.40, 0.40], [0.625, 0.36, 0.44], [0.330, 0.52, 0.38], [0.500, 0.30, 0.30]];
-const FRONT: [f32; 3] = [0.500, 0.47, 0.04];
-const NEST: [f32; 2] = [0.520, 0.42];
+const LEAVES: [[f32; 3]; 4] = [[0.407, 0.404, 0.40], [0.611, 0.369, 0.44], [0.371, 0.513, 0.38], [0.509, 0.310, 0.30]];
+const FRONT: [f32; 3] = [0.537, 0.460, 0.04];
+const NEST: [f32; 2] = [0.525, 0.42];
 /// The eye looks straight at this point: what goes away shrinks toward it
-const EYE: [f32; 2] = [0.535 * ASPECT, 0.50];
+const EYE: [f32; 2] = [0.537 * ASPECT, 0.645];
 /// How far round it stands, to the viewer, when it is busy at the surface
 const SLANT: f32 = 0.50;
 /// How far it tips up to reach the surface with its mouth
@@ -44,7 +44,7 @@ const REACH_UP: f32 = 0.55;
 
 /// One body unit, in backdrop heights, when the betta is at the front of the tank. The fish is
 /// 0.55 of it from snout to tail root, and 0.94 with its fins.
-const SIZE: f32 = 0.29;
+const SIZE: f32 = 0.23;
 /// Snout to tail root, in body units
 const LENGTH: f32 = 0.554;
 const NODES: usize = 24;
@@ -193,7 +193,7 @@ impl Betta {
     pub fn new(seed: u32) -> Self {
         let mut b = Betta {
             clock: 0.0,
-            pos: [ASPECT * 0.52, 0.52],
+            pos: [ASPECT * 0.52, 0.54],
             vel: [0.0; 2],
             z: 0.3,
             speed: 0.0,
@@ -352,7 +352,7 @@ impl Betta {
         }
         if let Some(to) = self.then {
             let b = self.bounds(view, to[2]);
-            let x = (ASPECT * self.between(0.42, 0.52)).clamp(b[0], b[1]);
+            let x = (ASPECT * self.between(0.45, 0.53)).clamp(b[0], b[1]);
             self.target = [x, (0.5 * (self.pos[1] + to[1])).max(0.42).clamp(b[2], b[3]), to[2]];
         }
         self.linger = self.between(4.0, 16.0);
@@ -453,7 +453,7 @@ impl Betta {
                 }
                 Mode::Forage => {
                     let z = self.between(0.02, 0.055);
-                    self.target = [ASPECT * self.between(0.45, 0.56), ground(z) + 0.02 + mouth(z)[1], z];
+                    self.target = [ASPECT * self.between(0.45, 0.60), ground(z) + 0.02 + mouth(z)[1], z];
                 }
                 _ => {}
             }
@@ -568,7 +568,7 @@ impl Betta {
         if self.dart_in < 0.0 && self.mode == Mode::Patrol && !proud {
             let ahead = [self.yaw.x.cos(), -self.yaw.x.sin()];
             let room = if ahead[0] > 0.0 { b[1] - self.pos[0] } else { self.pos[0] - b[0] };
-            if ahead[0].abs() > 0.6 && room > 0.40 {
+            if ahead[0].abs() > 0.6 && room > 0.32 {
                 self.dart_in = self.between(70.0, 200.0);
                 self.dart = self.between(0.35, 0.65);
                 let go = (room - 0.05).min(0.8);
@@ -669,8 +669,8 @@ impl Betta {
         // kicks: a few to a bout, each a surge
         let aligned = (1.0 - (want - yaw.x).abs() * 0.7).clamp(0.0, 1.0);
         let pace = match self.mode {
-            Mode::Patrol => 0.095 + 0.02 * busy,
-            Mode::Rest => 0.075,
+            Mode::Patrol => 0.080 + 0.015 * busy,
+            Mode::Rest => 0.062,
             Mode::Alert => 0.24,
             Mode::Air | Mode::Nest | Mode::Forage => 0.13,
         };
@@ -944,8 +944,8 @@ mod tests {
             // mostly at its ease, with a dart now and then
             assert!(bent[0] > 1.0 && bent[1] < 0.40, "stiff, or kinked: {bent:?}");
             assert!(turned / 166.0 < 0.25, "restless: {turned}");
-            assert!(aspect < 1.0 || (quick > 5 && quick < 500 && fast > 0.4), "darts: {quick}, {fast}");
-            assert!(depths[1] - depths[0] > 0.5, "one depth: {depths:?}");
+            assert!(aspect < 1.0 || (quick > 5 && quick < 500 && fast > 1.4 * SIZE), "darts: {quick}, {fast}");
+            assert!(depths[1] - depths[0] > 0.3, "one depth: {depths:?}");
             assert!(view[3] < surface(NEST[1]) || nested > 71.0, "no nest: {nested}");
             assert!(aspect < 1.0 || moved > 1.2, "hardly moved: {moved}");
         }
@@ -956,9 +956,11 @@ mod tests {
     fn is_calm() {
         let mut b = Betta::new(7);
         let mut among = 0;
+        let mut deep = [1.0f32, 0.0];
         let (mut still, mut flares, mut darts, mut nests, mut was) = (0, 0, 0, 0, (false, false, false));
         for _ in 0..3600 * 20 {
             b.update(0.05, Mood { working: 3, blocked: 0 }, ASPECT);
+            deep = [b.z.min(deep[0]), b.z.max(deep[1])];
             still += (b.speed < 0.02) as u32;
             among += b.side.contains(&Some(true)) as u32;
             let now = (b.flare > 0.5, b.dart > 0.0, b.mode == Mode::Nest);
@@ -968,6 +970,7 @@ mod tests {
             was = now;
         }
         let (still, among) = (still as f32 / 72000.0, among as f32 / 72000.0);
+        assert!(deep[0] < 0.1 && deep[1] > 0.8, "not all of the tank: {deep:?}");
         assert!(among > 0.30, "never in among the plants: {among}");
         println!(
             "an hour: still {still:.2}, among the plants {among:.2}, {flares} flares, {darts} darts, {nests} at the nest"

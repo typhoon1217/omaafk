@@ -3,7 +3,7 @@ all that stands in the tank, every leaf, stalk and stone cut out on its own.
 
   python3 scenes/blender/tank.py PICTURES OUT_DIR PIECES.rs     # needs numpy and Pillow
 
-PICTURES has room_tank.png (the tank as it is set up, in winter), room_{spring,summer,autumn}.png
+PICTURES has room_tank.png (the tank as it is set up, in winter, from glass.py), room_{spring,summer,autumn}.png
 (the same room, for the view through the window) and, on flat blue or green, turf.png, leaves.png,
 stems.png, bamboo.png, lantern.png and gear.png (of which only the fallen leaves are used).
 Writes OUT_DIR/*.png for pack.sh, and where each piece is on the sheet to PIECES.rs.
@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 SRC, OUT, TABLE = sys.argv[1:4]
-CROP = (0, 0, 2522, 1419)  # 16:9 out of 2688x1512
+CROP = (0, 40, 2522, 1459)  # 16:9 out of 2688x1512: the tank, the lamp and some of the table
 SIZE = (2048, 1152)
 SHEET = (4096, 2048)
 
@@ -39,27 +39,27 @@ def ramp(x, a, b):
 rooms = {s: load(f"room_{s}") for s in ("tank", "spring", "summer", "autumn")}
 H, W = rooms["tank"].shape[:2]
 yy, xx = np.mgrid[0:H, 0:W]
-# the panes: across (the last mirrored in the side glass); down, over the water, in its surface and under it
-view = Image.new("L", (W, H), 0)
-for x0, x1 in [(838, 1046), (1072, 1285), (1402, 1615), (1641, 1849), (2362, 2514)]:
-    for y0, y1 in [(0, 112), (138, 507), (533, 871)][x0 > 2000:]:
-        ImageDraw.Draw(view).rectangle((x0, y0, x1, y1), fill=255)
-view = np.asarray(view.filter(ImageFilter.GaussianBlur(3)), np.float32) / 255
+# the panes: across; down, over the water, in its surface and under it
+def panes(rects, soft):
+    m = Image.new("L", (W, H), 0)
+    for x0, x1 in [(830, 1047), (1067, 1288), (1397, 1621), (1641, 1856)]:
+        for y0, y1 in rects:
+            ImageDraw.Draw(m).rectangle((x0, y0, x1, y1), fill=255)
+    return np.asarray(m.filter(ImageFilter.GaussianBlur(soft)), np.float32) / 255
+
+
+view = panes([(0, 270), (284, 509), (533, 881)], 3)
+# the other seasons are edits of this picture: only what is seen through the window is taken
+# from them, and the light on the water's surface
 tank = rooms["tank"]
-# the other seasons: their windows, set into this picture
-wide = Image.new("L", (W, H), 0)
-for x0, x1 in [(826, 1056), (1062, 1296), (1390, 1626), (1632, 1862), (2352, 2514)]:
-    for y0, y1 in [(0, 116), (136, 512), (526, 886)][x0 > 2000:]:
-        ImageDraw.Draw(wide).rectangle((x0, y0, x1, y1), fill=255)
-wide = np.asarray(wide.filter(ImageFilter.GaussianBlur(4)), np.float32) / 255
-# but not where the heater is mirrored in the side glass
-grey = filtered(tank, ImageFilter.GaussianBlur(5)).mean(-1)
-wide = np.where(xx > 2340, wide * ramp(grey, 0.22, 0.38), wide)[..., None]
+wide = np.maximum(panes([(0, 512), (528, 890)], 5), 0)
+band = ramp(yy, 272, 284) * (1 - ramp(yy, 346, 354)) * ramp(xx, 520, 700) * (1 - ramp(xx, 1960, 2080))
+wide = np.maximum(wide, band)[..., None]
 rooms = {s: tank if s == "tank" else tank * (1 - wide) + rgb * wide for s, rgb in rooms.items()}
 rooms["winter"] = rooms.pop("tank")
 # light plays on the floor
-floor = 0.75 * ramp(yy, 1130, 1200) * (1 - ramp(yy, 1330, 1370))
-view = np.where(xx > 2340, view * ramp(grey, 0.22, 0.38), view)
+inside = ramp(xx, 380 + (1310 - yy) * 0.6, 420 + (1310 - yy) * 0.6) * (1 - ramp(xx, 2290 - (1310 - yy) * 0.6, 2330 - (1310 - yy) * 0.6))
+floor = 0.75 * ramp(yy, 1115, 1160) * (1 - ramp(yy, 1300, 1325)) * inside
 alpha = np.maximum(view, floor)
 for s, rgb in rooms.items():
     im = image(np.dstack([rgb, alpha])).crop(CROP)
