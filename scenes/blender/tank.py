@@ -5,7 +5,7 @@ all that stands in the tank, every leaf, stalk and stone cut out on its own.
 
 PICTURES has room_tank.png (the tank as it is set up, in winter, from glass.py), room_{spring,summer,autumn}.png
 (the same room, for the view through the window) and, on flat blue or green, turf.png, leaves.png,
-stems.png, bamboo.png, lantern.png and gear.png (of which only the fallen leaves are used).
+stems.png, bamboo.png, shoots.png, lantern.png and gear.png (of which only the fallen leaves are used).
 Writes OUT_DIR/*.png for pack.sh, and where each piece is on the sheet to PIECES.rs.
 """
 import sys
@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 SRC, OUT, TABLE = sys.argv[1:4]
-CROP = (0, 40, 2522, 1459)  # 16:9 out of 2688x1512: the tank, the lamp and some of the table
+CROP = (346, 50, 2358, 1375)  # of 2688x1512: the tank, from glass to glass
 SIZE = (2048, 1152)
 SHEET = (4096, 2048)
 
@@ -61,8 +61,29 @@ rooms["winter"] = rooms.pop("tank")
 inside = ramp(xx, 380 + (1310 - yy) * 0.6, 420 + (1310 - yy) * 0.6) * (1 - ramp(xx, 2290 - (1310 - yy) * 0.6, 2330 - (1310 - yy) * 0.6))
 floor = 0.75 * ramp(yy, 1115, 1160) * (1 - ramp(yy, 1300, 1325)) * inside
 alpha = np.maximum(view, floor)
+def smooth(v, lo, hi):
+    k = ramp(v, lo, hi)
+    return k * k * (3 - 2 * k)
+
+
+# made as wide as the screen where the window is, so that filter and heater keep their shape
+x0, y0, x1, y1 = CROP
+wide = (y1 - y0) * SIZE[0] / SIZE[1]
+xs = np.arange(x0, x1 + 1, dtype=np.float64)
+more = smooth(xs, 765, 880) * (1 - smooth(xs, 1940, 2050))
+step = 1 + more * (wide - (x1 - x0)) / ((more[1:] + more[:-1]) / 2).sum()
+across = np.concatenate([[0], np.cumsum((step[1:] + step[:-1]) / 2)])
+source = np.interp((np.arange(round(wide)) + 0.5), across, xs) - 0.5
+
+
+def framed(a):
+    k = np.floor(source).astype(int)
+    t = (source - k)[None, :, None]
+    return (a[y0:y1, k] * (1 - t) + a[y0:y1, k + 1] * t).astype(np.float32)
+
+
 for s, rgb in rooms.items():
-    im = image(np.dstack([rgb, alpha])).crop(CROP)
+    im = image(framed(np.dstack([rgb, alpha])))
     im = Image.merge("RGBA", [c.resize(SIZE, Image.LANCZOS) for c in im.split()])
     im.save(f"{OUT}/{s}.png")
 
@@ -153,6 +174,7 @@ def take(picture, names, c, height, whole=False, only=None, cell=8, colour=1.0, 
 
 
 take("bamboo", {"BAMBOO": 6}, 2, 1150, whole=True, only=("BAMBOO_2", "BAMBOO_3", "BAMBOO_4"), colour=0.78, light=0.86)
+take("shoots", {"SHOOT": 4}, 2, 700, cell=4, colour=0.92)
 take("leaves", {"LEAF": 8}, 2, 960, cell=4)
 stems = ("ROTALA", "LIMNOPHILA", "LUDWIGIA", "HYGROPHILA", "CRYPT", "ANUBIAS", "MOSS", "STAUROGYNE")
 take("stems", dict.fromkeys(stems, 1), 2, 1512, cell=4, colour=0.95, light=0.94, gaps=(360, 1014, 1311))

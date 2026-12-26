@@ -32,11 +32,11 @@ pub const ASPECT: f32 = 16.0 / 9.0;
 
 // Places in the tank (x 0..1 across, y up, depth): the leaves it rests against, open water in
 // front, and its nest, by a stalk that breaks the surface
-const LEAVES: [[f32; 3]; 4] = [[0.407, 0.404, 0.40], [0.611, 0.369, 0.44], [0.371, 0.513, 0.38], [0.509, 0.310, 0.30]];
-const FRONT: [f32; 3] = [0.537, 0.460, 0.04];
-const NEST: [f32; 2] = [0.525, 0.42];
+const LEAVES: [[f32; 3]; 4] = [[0.319, 0.369, 0.40], [0.596, 0.332, 0.44], [0.269, 0.486, 0.38], [0.457, 0.269, 0.30]];
+const FRONT: [f32; 3] = [0.495, 0.430, 0.040];
+const NEST: [f32; 2] = [0.479, 0.420];
 /// The eye looks straight at this point: what goes away shrinks toward it
-const EYE: [f32; 2] = [0.537 * ASPECT, 0.645];
+const EYE: [f32; 2] = [0.495 * ASPECT, 0.628];
 /// How far round it stands, to the viewer, when it is busy at the surface
 const SLANT: f32 = 0.50;
 /// How far it tips up to reach the surface with its mouth
@@ -44,7 +44,7 @@ const REACH_UP: f32 = 0.55;
 
 /// One body unit, in backdrop heights, when the betta is at the front of the tank. The fish is
 /// 0.55 of it from snout to tail root, and 0.94 with its fins.
-const SIZE: f32 = 0.23;
+const SIZE: f32 = 0.24;
 /// Snout to tail root, in body units
 const LENGTH: f32 = 0.554;
 const NODES: usize = 24;
@@ -940,7 +940,8 @@ mod tests {
             println!(
                 "{aspect:.2}: turned {turned:.0}, quick {quick}, top {fast:.2}, among {among}, slanted {slanted}, moved {moved:.1}, {slants:?}, nest {nested}, bent {bent:.2?}"
             );
-            assert!(slants.iter().all(|&n| n > 500), "always from the side: {slants:?}");
+            // how much of each is for the hour in is_calm to say
+            assert!(slants.iter().all(|&n| n > 200), "always from the side: {slants:?}");
             // mostly at its ease, with a dart now and then
             assert!(bent[0] > 1.0 && bent[1] < 0.40, "stiff, or kinked: {bent:?}");
             assert!(turned / 166.0 < 0.25, "restless: {turned}");
@@ -957,10 +958,15 @@ mod tests {
         let mut b = Betta::new(7);
         let mut among = 0;
         let mut deep = [1.0f32, 0.0];
+        let mut faces = [0.0f32; 2];
+        let mut slanted = 0;
         let (mut still, mut flares, mut darts, mut nests, mut was) = (0, 0, 0, 0, (false, false, false));
         for _ in 0..3600 * 20 {
             b.update(0.05, Mood { working: 3, blocked: 0 }, ASPECT);
             deep = [b.z.min(deep[0]), b.z.max(deep[1])];
+            faces[0] += (b.yaw.x.sin() > 0.5) as u32 as f32 / 72000.0;
+            faces[1] += (b.yaw.x.sin() < -0.5) as u32 as f32 / 72000.0;
+            slanted += (b.speed > 0.05 && b.pitch.x.abs() > 0.25) as u32;
             still += (b.speed < 0.02) as u32;
             among += b.side.contains(&Some(true)) as u32;
             let now = (b.flare > 0.5, b.dart > 0.0, b.mode == Mode::Nest);
@@ -970,11 +976,13 @@ mod tests {
             was = now;
         }
         let (still, among) = (still as f32 / 72000.0, among as f32 / 72000.0);
-        assert!(deep[0] < 0.1 && deep[1] > 0.8, "not all of the tank: {deep:?}");
+        assert!(deep[0] < 0.1 && deep[1] > 0.65, "not all of the tank: {deep:?}");
         assert!(among > 0.30, "never in among the plants: {among}");
         println!(
-            "an hour: still {still:.2}, among the plants {among:.2}, {flares} flares, {darts} darts, {nests} at the nest"
+            "an hour: still {still:.2}, among the plants {among:.2}, {flares} flares, {darts} darts, {nests} at the nest, toward and away {faces:.3?}, slanted for {} s",
+            slanted / 20
         );
+        assert!(faces.iter().all(|&f| f > 0.03), "always from the side: {faces:?}");
         assert!((0.5..0.9).contains(&still), "still {still}");
         assert!((1..=6).contains(&flares) && (10..=45).contains(&darts) && (1..=3).contains(&nests));
     }

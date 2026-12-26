@@ -276,8 +276,8 @@ fn stones(p: vec2f, px: f32, light: vec3f, wet: f32) -> vec4f {
 // everything blends in display space, without tonemap().
 
 const TANK_ASPECT: f32 = 16.0 / 9.0;
-const SURF_BACK: f32 = 0.783;  // the surface seen from below: where it meets the back glass ..
-const SURF_FRONT: f32 = 0.835; // .. and the front one
+const SURF_BACK: f32 = 0.775;  // the surface seen from below: where it meets the back glass ..
+const SURF_FRONT: f32 = 0.830; // .. and the front one
 
 /// Screen uv to the tank picture's uv (both y up): cover the screen, cropping what's over
 fn tank_uv(uv: vec2f) -> vec2f {
@@ -305,14 +305,14 @@ fn fs_aquarium(in: VOut) -> @location(0) vec4f {
     let ca = caustic(vec2f(p.x * 5.0, p.y * mix(17.0, 6.0, smoothstep(0.1, 0.4, p.y))), t * 0.9);
     let sx = p.x + (1.0 - p.y) * 0.16;
     var shafts = pow(noise(vec2f(sx * 5.0, t * 0.10)), 2.5) + pow(noise(vec2f(sx * 14.0 + 3.0, t * 0.17)), 3.0) * 0.5;
-    shafts *= smoothstep(0.1, 0.7, p.y) * smoothstep(0.82, 0.76, p.y) * in_tank(p);
+    shafts *= smoothstep(0.1, 0.7, p.y) * smoothstep(0.815, 0.75, p.y) * in_tank(p);
     return vec4f(vec3f(1.0, 0.98, 0.94) * shafts * 0.035, ca);
 }
 
 /// 1 between the tank's side walls, seen at the front glass
 fn in_tank(p: vec2f) -> f32 {
     let x = p.x / TANK_ASPECT;
-    return smoothstep(0.149, 0.170, x) * smoothstep(0.924, 0.903, x);
+    return smoothstep(0.012, 0.032, x) * smoothstep(0.989, 0.969, x);
 }
 
 @group(1) @binding(0) var low_tex: texture_2d<f32>;
@@ -397,7 +397,7 @@ fn fs_aquarium_comp(in: VOut) -> @location(0) vec4f {
     let pic = room(q, lod);
     var col = pic.rgb;
     // the picture's alpha tells what is window (above) and what is sand (below)
-    if (p.y > 0.35) {
+    if (p.y > 0.28) {
         if (pic.a > 0.01) {
             let f = falling(q);
             col = over(col, f, pic.a * mix(1.0, 0.55, calm));
