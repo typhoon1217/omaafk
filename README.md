@@ -26,7 +26,7 @@ It replaces Omarchy's screensaver and **never locks**, so your SSH sessions and 
 </tr>
 <tr>
 <td width="50%"><img src="docs/media/video.webp" alt="Blender fireplace video"><br><b>video</b>: a Blender-rendered fireplace loop (or any video of your own)</td>
-<td width="50%"><img src="docs/media/aurora.webp" alt="GPU aurora"><br><b>gpu · aurora</b>: real-time shader, about 8% iGPU</td>
+<td width="50%"><img src="docs/media/aurora.webp" alt="GPU aurora"><br><b>gpu · aurora</b>: curtains of light over a snowy fjord, with the Plough where it stands in the north</td>
 </tr>
 <tr>
 <td><img src="docs/media/aquarium.webp" alt="ASCII aquarium"><br><b>ascii · aquarium</b>: the terminal version</td>
@@ -49,7 +49,7 @@ If [herdr](https://github.com/herdrdev/herdr) is installed, omaafk reads `herdr-
 | valley (gpu) | a few autumn leaves drift | green leaves race down a faster stream | its red leaf is pinned on a rock, trembling |
 | aquarium (ascii) | six lazy fish | fish dart around | its fish rises and blinks red |
 | pet | sleeps (`z Z z`) | chases a ball | barks `WOOF!` |
-| aurora | slow drift | faster curtains | red tint |
+| aurora | faint, slow curtains | brighter curtains | it turns red |
 
 Without herdr you get the scenes and a clock.
 
@@ -193,7 +193,8 @@ Measured on a Ryzen 7 5800H laptop (Vega iGPU driving a 1080p panel):
 | | GPU busy | CPU | notes |
 |---|---|---|---|
 | Omarchy desktop with animated wallpaper | 25% | | the baseline omaafk replaces |
-| `gpu` fire / aurora | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
+| `gpu` fire | 8–13% | 3–8% of one core | shader at 1/4 resolution, linear upscale |
+| `gpu` aurora | 17% | 5% of one core | curtains at 1/4 resolution every other frame; stars, land and water at full resolution |
 | `gpu` aquarium / valley | 23–25% | 2–12% of one core | water at 1/2 resolution; the aquarium's betta and tank are drawn at full resolution |
 | `video` (1080p HEVC) | 11% | 5% (mpv) | hardware decode on the GPU that drives the display |
 | `ascii` | | 2% | only changed cells are redrawn |
@@ -225,12 +226,13 @@ scenes/blender/pack.sh /tmp/tank /tmp/fish.png /tmp/pec.png   # writes src/wl/aq
 ## How it works
 
 - **Screensaver.** Omarchy's idle service runs `omarchy-launch-screensaver`, which calls `omaafk screensaver`. That takes a single-instance lock, pauses the wallpaper, and starts the scene. The scene process carries Omarchy's screensaver path as an argument, so Omarchy's own `pkill` on wake ends it too.
+- **aurora.** The curtains hang from 100 km up and are seen in perspective from the ground: green low down, blue and violet higher, a thin pink hem where they are strongest. Every star keeps its place and only trembles a little; now and then there is a shooting star. The still water mirrors it all.
 - **gpu and video modes** use Wayland layer-shell surfaces (smithay-client-toolkit). Shaders are WGSL on wgpu, rendered at a fraction of the resolution. In video mode, mpv plays fullscreen per monitor, and a transparent layer above it catches input.
 - **Widgets.** Each widget is its own layer-shell surface, so it can sit anywhere and ignores input. Cards are drawn on the CPU with tiny-skia and ab_glyph (Korean and CJK fallback through fontconfig) and are only redrawn when their content changes or a row is scrolling.
 - **ascii mode.** A crossterm renderer redraws only changed cells. The fire is a cellular heat field with per-column decay and temporal smoothing, so it flickers gently instead of crackling.
 
-The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and to cut out the aquarium's pictures.
+The runtime is all Rust. The only external processes are herdr, mpv, foot and the commands of your own widgets. Blender and Python are used only to author the video and to cut out the pictures of the aquarium and the aurora's fjord.
 
 ## License
 
-MIT. The aquarium's pictures were generated with Google Gemini: see [CREDITS.md](src/wl/aquarium/CREDITS.md).
+MIT. The pictures of the aquarium and the aurora's fjord were generated with Google Gemini: see the credits of the [aquarium](src/wl/aquarium/CREDITS.md) and the [aurora](src/wl/aurora/CREDITS.md).

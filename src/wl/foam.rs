@@ -4,7 +4,12 @@
 //! adds to it, and settles again.
 
 /// The most bubbles in a nest
-pub const NEST_MAX: usize = 130;
+pub const NEST_MAX: usize = 560;
+
+/// How far the raft reaches to each side, and in depth
+const REACH: [f32; 2] = [0.135, 0.17];
+/// How high it is heaped over the water in its middle
+const HEAP: f32 = 0.024;
 
 /// How long the nest takes to come to rest
 const SETTLE: f32 = 1.6;
@@ -21,6 +26,8 @@ pub struct Bubble {
     /// seconds it has yet to live; counts down only at the surface
     left: f32,
     phase: f32,
+    /// how high over the water it lies, on others
+    lift: f32,
 }
 
 pub struct Foam {
@@ -36,8 +43,8 @@ impl Foam {
     pub fn new(home: [f32; 2], line: f32, count: usize, seed: u32) -> Self {
         let mut f = Foam { bubbles: Vec::new(), home, awake: 0.0, rng: seed | 1 };
         for _ in 0..count {
-            let x = home[0] + (f.rand() - 0.5) * 0.12;
-            let y = line - 0.02 * f.rand();
+            let x = home[0] + (f.rand() - 0.5) * 2.0 * REACH[0];
+            let y = line - 0.01 * f.rand();
             f.add([x, y], home[1], true);
         }
         for _ in 0..200 {
@@ -58,11 +65,19 @@ impl Foam {
     fn add(&mut self, at: [f32; 2], z: f32, nest: bool) {
         let k = self.rand();
         // many small ones, few big
-        let r = if nest { 0.0038 + 0.0092 * k * k } else { 0.0014 + 0.0032 * k * k };
+        let r = if nest { 0.0015 + 0.0034 * k * k * k } else { 0.0008 + 0.0017 * k * k * k };
         let left = if nest { 500.0 + 1500.0 * self.rand() } else { 0.4 + 2.0 * self.rand() };
         let (phase, side) = (self.rand() * std::f32::consts::TAU, self.rand() - 0.5);
-        let z = z + if nest { side * 0.03 } else { 0.0 };
-        self.bubbles.push(Bubble { at, z, r, nest, v: [side * 0.06, 0.02], age: 0.0, left, phase });
+        // a raft is round seen from above, with a ragged rim
+        let z = if nest {
+            let x = ((at[0] - self.home[0]) / REACH[0]).clamp(-0.95, 0.95);
+            z + 2.0 * side * REACH[1] * (1.0 - x * x).sqrt()
+        } else {
+            z
+        };
+        let off = (at[0] - self.home[0]) / REACH[0];
+        let lift = if nest { HEAP * (1.0 - off * off).max(0.0) * self.rand() } else { 0.0 };
+        self.bubbles.push(Bubble { at, z, r, nest, v: [side * 0.06, 0.02], age: 0.0, left, phase, lift });
     }
 
     pub fn nest(&self) -> usize {
@@ -104,12 +119,14 @@ impl Foam {
             }
             let (life, dt) = (dt, if b.nest { dt * loose } else { dt });
             b.age += dt;
-            let top = line(b.z) - b.r * 0.55;
+            let top = line(b.z) + b.lift - b.r * 0.55;
             // up as fast as its size lets it, on a wobbling path
             let rise = 1.7 * b.r.sqrt() * (b.age * 5.0).min(1.0);
             let near = ((top - b.at[1]) / 0.01).clamp(0.0, 1.0);
             let wobble = (b.age * (9.0 + 900.0 * b.r) + b.phase).sin() * 0.035 * near;
-            let pull = if b.nest { (home - b.at[0]) * 0.55 } else { 0.0 };
+            // it is held together only from its rim
+            let out = home - b.at[0];
+            let pull = if b.nest { out.signum() * (out.abs() - 0.8 * REACH[0]).max(0.0) * 1.5 } else { 0.0 };
             let k = 1.0 - (-dt * 7.0).exp();
             b.v[0] += (wobble + pull - b.v[0]) * k;
             b.v[1] += (rise * near.max(0.12) - b.v[1]) * k;
@@ -121,15 +138,19 @@ impl Foam {
         }
         // they make room for each other, though being round and in depth they overlap a little
         for _ in 0..if loose > 0.0 { 3 } else { 0 } {
-            for i in 0..self.bubbles.len() {
-                for j in 0..i {
+            // only those next to each other from left to right can touch
+            let mut row: Vec<usize> = (0..self.bubbles.len()).filter(|&i| self.bubbles[i].nest).collect();
+            row.sort_by(|&i, &j| self.bubbles[i].at[0].total_cmp(&self.bubbles[j].at[0]));
+            for n in 0..row.len() {
+                for &j in &row[n + 1..] {
+                    let i = row[n];
                     let (a, b) = (self.bubbles[i], self.bubbles[j]);
-                    if !(a.nest && b.nest) {
-                        continue;
+                    if b.at[0] - a.at[0] > 0.012 {
+                        break;
                     }
                     let d = [a.at[0] - b.at[0], a.at[1] - b.at[1]];
                     let want = 0.60 * (a.r + b.r);
-                    let far = d[0].hypot(d[1]).max(1e-5);
+                    let far = d[0].hypot(d[1]).hypot((a.z - b.z) * 0.3).max(1e-5);
                     if far < want {
                         let push = 0.4 * loose * (want - far) / far;
                         self.bubbles[i].at = [a.at[0] + d[0] * push, a.at[1] + d[1] * push];
@@ -139,7 +160,7 @@ impl Foam {
             }
         }
         for b in &mut self.bubbles {
-            b.at[1] = b.at[1].min(line(b.z) - b.r * 0.55);
+            b.at[1] = b.at[1].min(line(b.z) + b.lift - b.r * 0.55);
         }
         self.bubbles.retain(|b| b.left > 0.0);
     }
@@ -165,6 +186,6 @@ mod tests {
         f.step(1.0 / 30.0, Some(m), |_| 0.87);
         assert!(f.awake > 1.0, "it does not feel the betta");
         assert!(f.nest() > 25 && f.bubbles.len() == f.nest(), "{} {}", f.nest(), f.bubbles.len());
-        assert!(f.bubbles.iter().all(|b| b.at[1] < 0.87 && b.at[1] > 0.78 && (b.at[0] - 0.9).abs() < 0.2));
+        assert!(f.bubbles.iter().all(|b| b.at[1] < 0.87 + HEAP && b.at[1] > 0.78 && (b.at[0] - 0.9).abs() < 0.2));
     }
 }

@@ -117,42 +117,307 @@ fn fs_fire(in: VOut) -> @location(0) vec4f {
 
 // ---- 오로라 ----------------------------------------------------------
 
-@fragment
-fn fs_aurora(in: VOut) -> @location(0) vec4f {
-    let uv = in.uv;
-    let p = vec2f(uv.x * u.aspect, uv.y) * max(1.0, 1.0 / u.aspect);
-    let t = u.time * 0.15 * (0.7 + 0.6 * u.intensity);
+// The camera looks level to the north from a shore at 65 degrees; distances over the ground are
+// in units of 100 km, which is how high the lower edge of an aurora is.
+const LENS: f32 = 0.9;          // its focal length, in heights of the screen
+const LAND_ASPECT: f32 = 16.0 / 9.0;
+const LAND_SHORE: f32 = 0.2435; // how high the far shore is, on a 16:9 screen
+const LAND_TOP: f32 = 0.666;    // and the upper edge of the picture of the land
 
-    // 밤하늘
-    var col = mix(vec3f(0.01, 0.015, 0.04), vec3f(0.02, 0.05, 0.10), uv.y);
+/// How large the land is drawn: across the screen; on a tall one more sky and less of the land's width
+fn land_scale() -> f32 {
+    let a = u.aspect / LAND_ASPECT;
+    return select(pow(a, 0.6), a, a > 1.0);
+}
 
-    // 별: 격자마다 하나, 천천히 반짝
-    let g = floor(p * 90.0);
-    let s = hash(g);
-    let tw = 0.5 + 0.5 * sin(u.time * (0.5 + s * 2.0) + s * 40.0);
-    let d = length(fract(p * 90.0) - 0.5);
-    col += vec3f(0.8, 0.85, 1.0) * step(0.985, s) * smoothstep(0.25, 0.0, d) * tw * smoothstep(0.2, 0.6, uv.y);
+fn land_y(y: f32) -> f32 {
+    let k = land_scale();
+    return (y + max(k - 1.0, 0.0) * 0.20) / k;
+}
 
-    // 커튼 세 겹
+fn shore_y() -> f32 {
+    let k = land_scale();
+    return LAND_SHORE * k - max(k - 1.0, 0.0) * 0.20;
+}
+
+/// The map 100 km up (x east, y north) that the curtains hang from: they follow lines of equal x of
+/// this; y is how far along them a place is
+fn folds(q: vec2f, t: f32) -> vec2f {
+    let n1 = noise(q * 0.21 + vec2f(t * 0.010, 3.0));
+    let n2 = noise(q * 0.55 + vec2f(7.0, t * 0.022));
+    let n3 = noise(q * 1.45 + vec2f(t * 0.050, -t * 0.030));
+    return vec2f(
+        q.y + (n1 - 0.5) * 3.0 + (n2 - 0.5) * 1.5 + (n3 - 0.5) * 0.36,
+        q.x + (n2 - 0.5) * 2.4 + (n3 - 0.5) * 0.9);
+}
+
+/// How bright the curtains are on the way from one place on that map to the next (the mean over
+/// the way, so that no curtain falls between two steps), which curtain it is, and how far along the
+/// way, 0 to 1, it is met
+fn curtains(a: vec2f, b: vec2f, t: f32) -> vec3f {
+    let way = abs(b.x - a.x);
+    var sum = 0.0;
+    var which = 0.0;
+    var met = 0.0;
     for (var k = 0; k < 3; k++) {
         let fk = f32(k);
-        let x = p.x * (1.2 + fk * 0.4) + fk * 3.1;
-        let wave = fbm(vec2f(x * 1.3, t + fk)) * 0.35;
-        let center = 0.55 + fk * 0.08 + wave - 0.15;
-        let dy = uv.y - center;
-        let band = exp(-dy * dy * 90.0) + 0.6 * exp(-max(dy, 0.0) * 6.0) * smoothstep(-0.02, 0.0, dy) * 0.5;
-        let rays = 0.6 + 0.4 * fbm(vec2f(x * 8.0, t * 3.0 + fk));
-        let tint = mix(vec3f(0.1, 0.9, 0.5), vec3f(0.5, 0.3, 0.9), clamp(dy * 4.0 + 0.3 + fk * 0.2, 0.0, 1.0));
-        let warn = mix(tint, vec3f(0.95, 0.35, 0.35), u.alert * 0.5 * (0.5 + 0.5 * sin(u.time * 2.0)));
-        col += warn * band * rays * 0.45;
+        let at = array<f32, 3>(1.45, 2.75, 5.4)[k];
+        let w = array<f32, 3>(0.085, 0.12, 0.22)[k];
+        let d = 0.5 * (a.x + b.x) - at;
+        // sharp in front, a soft veil behind
+        var c = exp(-d * d / (w * w));
+        var m = 0.5;
+        if (way > 0.1 * w) {
+            c = 0.886 * w * abs(tanh(1.128 * (b.x - at) / w) - tanh(1.128 * (a.x - at) / w)) / way;
+            // the middle of the light met on the way
+            let da = (a.x - at) / w;
+            let db = (b.x - at) / w;
+            let mid = at + 0.5 * w * w * (exp(-da * da) - exp(-db * db)) / max(c * way, 1e-6) * sign(b.x - a.x);
+            m = clamp((mid - a.x) / (b.x - a.x), 0.0, 1.0);
+        }
+        c += 0.10 * exp(-max(d, 0.0) * 2.2) * smoothstep(-0.10 - 0.5 * way, 0.05 + 0.5 * way, d);
+        if (c > 0.004) {
+            let along = mix(a.y, b.y, m);
+            // bright stretches come and go along each
+            c *= smoothstep(0.12, 0.62, noise(vec2f(along * 0.32 + fk * 19.0, t * 0.035 + fk * 5.0)));
+            sum += c;
+            which += c * fk;
+            met += c * m;
+        }
     }
+    return vec3f(sum, which / max(sum, 1e-4), met / max(sum, 1e-4));
+}
 
-    // 지평선 산 그림자
-    let ridge = 0.12 + 0.05 * fbm(vec2f(p.x * 3.0, 1.0));
-    col *= smoothstep(ridge - 0.005, ridge + 0.005, uv.y) * 0.9 + 0.1 * step(uv.y, ridge) * 0.0;
-    if (uv.y < ridge) {
-        col = vec3f(0.005, 0.008, 0.015);
+/// The night sky without stars or aurora, and in w how much of the Milky Way is here. p: from
+/// the middle of the shore, in heights of the screen
+fn night(p: vec2f) -> vec4f {
+    let up = clamp(p.y / 0.76, 0.0, 1.0);
+    var col = mix(vec3f(0.045, 0.098, 0.135), vec3f(0.014, 0.030, 0.078), pow(up, 0.65));
+    col += vec3f(0.030, 0.034, 0.022) * exp(-up * 9.0);
+    // the Milky Way, faint, from the lower right to the upper left
+    let along = dot(p, vec2f(-0.62, 0.78));
+    let off = dot(p - vec2f(0.60, 0.30), vec2f(0.78, 0.62)) + (noise(vec2f(along * 3.0, 4.0)) - 0.5) * 0.12;
+    let band = exp(-off * off * 46.0);
+    let dust = fbm(p * 6.5 + 20.0);
+    let river = band * smoothstep(0.25, 0.75, dust);
+    col += mix(vec3f(0.050, 0.060, 0.090), vec3f(0.085, 0.070, 0.072), noise(p * 9.0)) * river * 1.0;
+    return vec4f(col, river);
+}
+
+/// First pass, at low resolution: the night sky toward the north and the aurora in it; in alpha
+/// the Milky Way
+@fragment
+fn fs_aurora(in: VOut) -> @location(0) vec4f {
+    let shore = shore_y();
+    let dir = vec3f((in.uv.x - 0.5) * u.aspect, in.uv.y - shore, LENS);
+    // the picture's lower part mirrors the upper one in the second pass; nothing to do here
+    if (dir.y < 0.012) {
+        return vec4f(0.0, 0.0, 0.0, 1.0);
     }
+    let t = u.time * 0.65;
+    let flat = vec2f(dir.x, dir.z) / dir.y;
+    var col = vec3f(0.0);
+    let steps = 46.0;
+    var h0 = 1.0;
+    var f0 = folds(flat, t);
+    for (var i = 1.0; i < steps + 1.0; i += 1.0) {
+        let h1 = 1.0 + 1.75 * pow(min(i / steps, 1.0), 1.22);
+        let dh = h1 - h0;
+        let q = flat * h1;
+        if (q.y > 15.0) {
+            break;
+        }
+        let f1 = folds(q, t);
+        let c = curtains(f0, f1, t);
+        let h = mix(h0, h1, c.z);
+        let along = mix(f0.y, f1.y, c.z);
+        // a thin curtain is met at one place, however long the step
+        let long = abs(f1.y - f0.y) * clamp(0.12 / max(abs(f1.x - f0.x), 1e-4), 0.45, 1.0);
+        h0 = h1;
+        f0 = f1;
+        if (c.x < 0.004) {
+            continue;
+        }
+        // rays: the same all the way up, as the field lines they follow; finer ones than a step
+        // is long would only make patterns
+        let see1 = exp(-long * long * 9.0);
+        let see2 = exp(-long * long * 90.0);
+        let see3 = exp(-long * long * 650.0);
+        let r1 = mix(0.5, noise(vec2f(along * 5.5 + t * 0.10, c.y * 13.0 + t * 0.07)), see1);
+        let r2 = mix(0.5, noise(vec2f(along * 17.0 - t * 0.16, c.y * 29.0 + t * 0.13)), see2);
+        let r3 = mix(0.5, noise(vec2f(along * 46.0 + t * 0.21, c.y * 41.0 - t * 0.19)), see3);
+        let ray = 0.16 + 1.25 * r1 * r1 + 0.85 * r1 * r2 + 0.75 * r2 * r2 * r3;
+        // where it starts, and how far up it goes, differs from ray to ray
+        let e = h - 1.0 - 0.05 * r1;
+        let green = smoothstep(0.0, 0.045, e) * exp(-e * mix(6.2, 2.8, r1));
+        let high = smoothstep(0.16, 0.62, e) * exp(-max(e - 0.55, 0.0) * 1.9) * (0.35 + r1);
+        let edge = smoothstep(-0.012, 0.012, e) * smoothstep(0.065, 0.020, e) * smoothstep(0.45, 0.8, r1);
+        let light = vec3f(0.10, 1.00, 0.42) * green
+            + mix(vec3f(0.05, 0.42, 0.46), vec3f(0.46, 0.13, 0.62), smoothstep(0.25, 0.85, e)) * high * 0.34
+            + vec3f(0.95, 0.22, 0.62) * edge * 0.75;
+        // through more air toward the horizon
+        col += light * c.x * ray * dh * flat.y * exp(-q.y * 0.10);
+    }
+    // more agents at work, a stronger one; when one waits for an answer it turns red from the top
+    col *= 6.0 * (0.75 + 0.55 * u.intensity);
+    let sum = dot(col, vec3f(0.3, 0.6, 0.1));
+    let red = u.alert * (0.74 + 0.16 * sin(t * 1.6));
+    col = mix(col, vec3f(1.25, 0.20, 0.30) * sum, red);
+    let sky = night(dir.xy);
+    col += sky.rgb;
+    // it goes through eight bits: the square root keeps the dark end
+    col = sqrt(col / (1.0 + col));
+    return vec4f(col + (hash(floor(in.pos.xy)) - 0.5) / 255.0, sky.w);
+}
+
+fn aurora_at(uv: vec2f) -> vec4f {
+    let c = textureSampleLevel(low_tex, low_smp, vec2f(uv.x, 1.0 - uv.y), 0.0);
+    let v = min(c.rgb * c.rgb, vec3f(0.97));
+    return vec4f(v / (1.0 - v), c.a);
+}
+
+/// One layer of stars: each has its own place for good, and only its light trembles a little
+fn stars(p: vec2f, cells: f32, share: f32, px: f32, bright: f32) -> vec3f {
+    let g = p * cells;
+    let id = floor(g);
+    let k = hash(id + cells);
+    if (k > share) {
+        return vec3f(0.0);
+    }
+    let at = (id + 0.2 + 0.6 * vec2f(hash(id + cells + 71.0), hash(id + cells + 137.0))) / cells;
+    // few bright ones, many faint ones
+    let m = hash(id + cells + 211.0);
+    let b = bright * (0.10 + 0.90 * pow(m, 7.0));
+    let r = max(px * 0.80, 0.00072) * (1.0 + 0.55 * pow(m, 9.0));
+    let d = (p - at) / r;
+    let warm = hash(id + cells + 307.0);
+    let ink = mix(vec3f(0.72, 0.83, 1.0), vec3f(1.0, 0.86, 0.70), smoothstep(0.62, 1.0, warm));
+    return ink * b * exp(-dot(d, d)) * (1.0 + 0.10 * sin(u.time * (0.7 + 1.9 * warm) + m * 80.0));
+}
+
+/// The Plough and the stars around it, where they stand over the northern horizon at 65 degrees
+/// when they are lowest: x, y over the shore (in heights of the screen), magnitude, warmth
+const NORTHERN: array<vec4f, 13> = array<vec4f, 13>(
+    vec4f(0.131, 0.690, 1.8, 0.9), vec4f(0.149, 0.568, 2.4, 0.0), vec4f(0.016, 0.493, 2.4, 0.0),
+    vec4f(-0.039, 0.564, 3.3, 0.0), vec4f(-0.139, 0.556, 1.8, 0.0), vec4f(-0.223, 0.557, 2.1, 0.0),
+    vec4f(-0.313, 0.469, 1.9, 0.0), vec4f(0.576, 0.576, 3.1, 0.0), vec4f(0.326, 0.706, 3.8, 0.0),
+    vec4f(0.427, 0.577, 3.2, 0.4), vec4f(0.310, 0.313, 3.0, 1.0), vec4f(0.323, 0.344, 3.4, 0.0),
+    vec4f(0.151, 0.331, 3.0, 0.8));
+
+/// The stars. p: from the middle of the shore, in heights of the screen; river: how much of the
+/// Milky Way is here
+fn starlight(p: vec2f, px: f32, river: f32, fine: bool) -> vec3f {
+    var col = vec3f(0.0);
+    // fewer are seen through the thick air low down
+    let clear = smoothstep(0.02, 0.42, p.y);
+    var s = stars(p, 34.0, 0.34, px, 1.05) + stars(p + 5.0, 78.0, 0.42, px, 0.55);
+    if (fine) {
+        s += stars(p + 9.0, 150.0, 0.30 + 0.45 * river, px, 0.26 + 0.12 * river);
+        for (var i = 0; i < 13; i++) {
+            let n = NORTHERN[i];
+            let d = (p - n.xy) / (max(px, 0.00092) * (1.75 - 0.22 * n.z));
+            let q = dot(d, d);
+            if (q < 60.0) {
+                let b = pow(2.512, 2.2 - n.z);
+                let tremble = 1.0 + 0.08 * sin(u.time * (1.1 + n.w) + n.x * 90.0);
+                col += mix(vec3f(0.80, 0.89, 1.0), vec3f(1.0, 0.85, 0.66), n.w) * (min(b, 1.3) * exp(-q) + 0.045 * b * exp(-q * 0.10)) * tremble;
+            }
+        }
+    }
+    return col + s * clear;
+}
+
+/// A shooting star every minute or two, gone in a second
+fn meteor(p: vec2f) -> f32 {
+    let slot = floor(u.time / 23.0);
+    if (hash(vec2f(slot, 5.0)) > 0.28) {
+        return 0.0;
+    }
+    let t = (u.time - slot * 23.0 - 4.0 - 12.0 * hash(vec2f(slot, 9.0))) / 0.9;
+    if (t < 0.0 || t > 1.0) {
+        return 0.0;
+    }
+    let from0 = vec2f((hash(vec2f(slot, 13.0)) - 0.5) * u.aspect * 0.8, 0.52 + 0.20 * hash(vec2f(slot, 17.0)));
+    let a = -0.35 - 0.5 * hash(vec2f(slot, 21.0));
+    let way = vec2f(cos(a) * sign(hash(vec2f(slot, 25.0)) - 0.5), sin(a));
+    let q = p - from0;
+    let l = dot(q, way);
+    let head = t * 0.34;
+    let side = abs(dot(q, vec2f(-way.y, way.x)));
+    let tail = smoothstep(head - 0.16, head, l) * step(l, head);
+    return tail * tail * exp(-side * side / 0.0000016) * sin(t * 3.1416);
+}
+
+fn sky_at(uv: vec2f, shore: f32, px: f32, fine: bool) -> vec3f {
+    let p = vec2f((uv.x - 0.5) * u.aspect, uv.y - shore);
+    let glow = aurora_at(uv);
+    var col = glow.rgb + starlight(p, px, glow.a, fine);
+    if (fine) {
+        col += vec3f(0.85, 0.95, 1.0) * meteor(p);
+    }
+    return col;
+}
+
+/// Bright light goes over into white, as on film
+fn film(c: vec3f) -> vec3f {
+    let m = max(c.r, max(c.g, c.b));
+    let white = mix(c, vec3f(m), smoothstep(0.55, 2.2, m) * 0.45);
+    return 1.0 - exp(-white * 1.25);
+}
+
+/// Second pass, at screen resolution: stars, the land in the aurora's light, and the sky in the water
+@fragment
+fn fs_aurora_comp(in: VOut) -> @location(0) vec4f {
+    let shore = shore_y();
+    let k = land_scale();
+    let px = abs(dpdy(in.uv.y));
+    let lx = 0.5 + (in.uv.x - 0.5) * u.aspect / LAND_ASPECT / k;
+    let ly = land_y(in.uv.y);
+    let water = in.uv.y < shore;
+    var land = vec4f(0.0);
+    if (ly < LAND_TOP) {
+        let lod = max(log2(f32(textureDimensions(room_tex).x) * abs(dpdx(lx))), 0.0);
+        land = textureSampleLevel(room_tex, pic_smp, vec2f(lx, (LAND_TOP - ly) / LAND_TOP), 0, lod);
+        if (water) {
+            // water takes the sky's sheen even where it mirrors the hills
+            let open = smoothstep(0.18, 0.30, lx) * smoothstep(0.80, 0.70, lx) * smoothstep(0.0, 0.03, shore - in.uv.y);
+            land.a *= 1.0 - 0.22 * open;
+        }
+    }
+    var col = vec3f(0.0);
+    if (land.a > 0.995) {
+        // no sky is seen here
+    } else if (water) {
+        // it lies almost still: the nearer, the longer the ripples
+        let deep = (shore - in.uv.y) / max(shore, 0.01);
+        let w = vec2f(in.uv.x * u.aspect * mix(26.0, 7.0, deep), 5.0 / (0.05 + deep));
+        let n = noise(w + vec2f(u.time * 0.12, u.time * 0.45)) + 0.5 * noise(w * vec2f(2.3, 1.9) + vec2f(-u.time * 0.17, u.time * 0.7)) - 0.75;
+        // the water is nearer the sky's foot than its mirror image is tall
+        var up = shore + (shore - in.uv.y) * mix(1.6, 2.6, deep);
+        up += n * (0.012 + 0.055 * deep);
+        let m = vec2f(in.uv.x + n * 0.004, min(up, 0.995));
+        var soft = vec3f(0.0);
+        for (var i = 0; i < 4; i++) {
+            soft += sky_at(m + vec2f(0.0, (f32(i) - 1.5) * 0.014 * (0.4 + deep)), shore, px * 2.5, false) * 0.25;
+        }
+        col = soft * vec3f(0.60, 0.68, 0.72) * mix(0.95, 0.70, deep);
+    } else {
+        col = sky_at(in.uv, shore, px, true);
+    }
+    if (land.a > 0.0) {
+        // the light all this lies in, from a few places in the sky
+        var light = vec3f(0.0);
+        for (var i = 0; i < 5; i++) {
+            light += aurora_at(vec2f(mix(in.uv.x, 0.1 + 0.2 * f32(i), 0.6), mix(shore, 1.0, array<f32, 5>(0.35, 0.6, 0.8, 0.5, 0.42)[i]))).rgb * 0.2;
+        }
+        let lum = dot(land.rgb, vec3f(0.3, 0.6, 0.1));
+        // starlight, and the aurora on the snow
+        let lit = land.rgb * vec3f(0.20, 0.26, 0.36) + (0.25 * land.rgb + 0.75 * lum) * light * 0.95;
+        col = mix(col, lit, land.a);
+    }
+    col = film(col);
+    col *= vignette(in.uv);
+    col += (hash(floor(in.pos.xy)) - 0.5) / 255.0;
     return vec4f(col, 1.0);
 }
 

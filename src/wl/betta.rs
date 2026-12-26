@@ -225,7 +225,7 @@ impl Betta {
             trips: 0,
             carries: false,
             at_it: 0.0,
-            foam: Foam::new([NEST[0] * ASPECT, NEST[1]], surface(NEST[1]), 70, seed),
+            foam: Foam::new([NEST[0] * ASPECT, NEST[1]], surface(NEST[1]), 420, seed),
             air: 1.0,
             side: [None; THINGS.len()],
             shown: 0.0,
@@ -388,12 +388,12 @@ impl Betta {
         for _ in 0..steps as u32 {
             self.step(dt / steps, mood, aspect);
         }
-        // the filter's air, a thin thread of it
+        // the filter's air, a thin thread of fine bubbles
         self.air -= dt;
         if self.air < 0.0 {
-            self.air = self.between(0.10, 0.45);
+            self.air = self.between(0.02, 0.11);
             let [x, y, z] = OUTLET;
-            let x = x + self.between(-0.006, 0.006);
+            let x = x + self.between(-0.009, 0.009);
             self.foam.free([x, y], z);
         }
         let mouth = ((self.z - NEST[1]).abs() < 0.08).then(|| self.mouth());
@@ -535,7 +535,7 @@ impl Betta {
                         // out come the bubbles, in little chews
                         mouthing = 0.55 * (busy_for * 16.0).sin().max(0.0);
                         if (busy_for * 7.0).fract() < dt * 7.0 {
-                            self.foam.blow(self.mouth(), NEST[1], 1);
+                            self.foam.blow(self.mouth(), NEST[1], 5);
                         }
                     } else {
                         mouthing = 1.0;
@@ -947,7 +947,7 @@ mod tests {
             assert!(turned / 166.0 < 0.25, "restless: {turned}");
             assert!(aspect < 1.0 || (quick > 5 && quick < 500 && fast > 1.2 * SIZE), "darts: {quick}, {fast}");
             assert!(depths[1] - depths[0] > 0.3, "one depth: {depths:?}");
-            assert!(view[3] < surface(NEST[1]) || nested > 71.0, "no nest: {nested}");
+            assert!(view[3] < surface(NEST[1]) || nested > 421.0, "no nest: {nested}");
             assert!(aspect < 1.0 || moved > 1.2, "hardly moved: {moved}");
         }
     }

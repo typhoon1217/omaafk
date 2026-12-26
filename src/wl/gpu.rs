@@ -41,8 +41,10 @@ struct Resources {
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// The aquarium's betta. With it the blit pipeline takes the scene's bind group too (group
-    /// 0), and the low texture and the betta's picture as group 1
+    /// Whether the blit pipeline is the scene's own second pass: it takes the scene's bind group
+    /// too (group 0), and the low texture and the betta's picture, if any, as group 1
+    finishes: bool,
+    /// The aquarium's betta
     fish: Option<FishRes>,
     /// What draws the things in the tank, and where they are this frame
     things: Option<(wgpu::RenderPipeline, wgpu::Buffer)>,
@@ -148,7 +150,18 @@ fn blank() -> (u32, u32, Vec<u8>) {
 /// The aquarium's pictures (scenes/blender/, aquarium/CREDITS.md): the room with the empty tank,
 /// this season (its alpha marks the window panes and the sand), and all that stands in it on one
 /// sheet. Other scenes get one clear texel for each.
-fn aquarium_textures(device: &wgpu::Device, queue: &wgpu::Queue, season: Option<usize>) -> [wgpu::TextureView; 2] {
+/// What scene.wgsl has at bindings 3 and 4: the room and the things in the tank, the land under
+/// the aurora, or nothing
+fn pictures(device: &wgpu::Device, queue: &wgpu::Queue, scene: &str, season: usize) -> [wgpu::TextureView; 2] {
+    if scene == "fs_aurora" {
+        let land = decode(include_bytes!("aurora/land.webp"), false).unwrap_or_else(blank);
+        let none = blank();
+        return [
+            view(texture(device, queue, "land", land.0, land.1, &[land.2]), true),
+            view(texture(device, queue, "things", none.0, none.1, &[none.2]), false),
+        ];
+    }
+    let season = (scene == "fs_aquarium").then_some(season);
     let rooms: [&[u8]; 4] = [
         include_bytes!("aquarium/winter.webp"),
         include_bytes!("aquarium/spring.webp"),
@@ -370,6 +383,8 @@ pub struct Target {
     config: Option<wgpu::SurfaceConfiguration>,
     low: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     fish: Option<FishTarget>,
+    /// frames drawn since it got its size
+    frame: u32,
 }
 
 impl Gpu {
@@ -423,7 +438,7 @@ impl Gpu {
             self.device = Some(device);
             self.queue = Some(queue);
         }
-        Some(Target { surface, config: None, low: None, fish: None })
+        Some(Target { surface, config: None, low: None, frame: 0, fish: None })
     }
 
     pub fn is_aquarium(&self) -> bool {
@@ -487,8 +502,7 @@ impl Gpu {
             ],
         });
         let aquarium = self.scene_entry == "fs_aquarium";
-        let [room_view, things_view] =
-            aquarium_textures(device, self.queue.as_ref().unwrap(), aquarium.then_some(self.season));
+        let [room_view, things_view] = pictures(device, self.queue.as_ref().unwrap(), self.scene_entry, self.season);
         let sprite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -558,10 +572,10 @@ impl Gpu {
         // the aquarium's blit draws the room and the tank at full resolution
         // over the light (caustics, shafts) worked out at low resolution
         let fish = aquarium.then(|| FishRes::new(device, self.queue.as_ref().unwrap()));
-        let blit_pipeline = if aquarium {
-            pipeline(&scene_mod, "fs_aquarium_comp", &[&scene_layout, &blit_layout], format)
-        } else {
-            pipeline(&blit_mod, "fs_blit", &[&blit_layout], format)
+        let (blit_pipeline, finishes) = match self.scene_entry {
+            "fs_aquarium" => (pipeline(&scene_mod, "fs_aquarium_comp", &[&scene_layout, &blit_layout], format), true),
+            "fs_aurora" => (pipeline(&scene_mod, "fs_aurora_comp", &[&scene_layout, &blit_layout], format), true),
+            _ => (pipeline(&blit_mod, "fs_blit", &[&blit_layout], format), false),
         };
         let things = aquarium.then(|| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -622,6 +636,7 @@ impl Gpu {
             blit_pipeline,
             blit_layout,
             sampler,
+            finishes,
             fish,
             things,
         });
@@ -678,6 +693,7 @@ impl Gpu {
         });
         t.fish = fish;
         t.low = Some((view, bind));
+        t.frame = 0;
     }
 
     pub fn render(&mut self, t: &mut Target, u: Uniforms, betta: Option<&super::betta::Betta>) {
@@ -711,6 +727,11 @@ impl Gpu {
                 .into_iter()
                 .enumerate()
         {
+            // the aurora is slow and soft: its light is worked out every other frame, while stars
+            // and water are drawn in each
+            if pass_i == 0 && self.scene_entry == "fs_aurora" && t.frame % 2 == 1 {
+                continue;
+            }
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -726,7 +747,7 @@ impl Gpu {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(pipeline);
-            if pass_i == 1 && res.fish.is_some() {
+            if pass_i == 1 && res.finishes {
                 pass.set_bind_group(0, &res.scene_bind, &[]);
                 pass.set_bind_group(1, bind, &[]);
             } else {
@@ -741,5 +762,6 @@ impl Gpu {
         }
         queue.submit([enc.finish()]);
         frame.present();
+        t.frame = t.frame.wrapping_add(1);
     }
 }

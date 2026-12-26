@@ -242,7 +242,7 @@ const SHADOW: f32 = 1.0;
 const BUBBLE: f32 = 2.0;
 const BETTA: f32 = 3.0;
 const MIRRORED: f32 = 4.0;
-pub const MAX_QUADS: usize = 400;
+pub const MAX_QUADS: usize = 1000;
 
 /// The tank as it is now, back to front
 pub fn quads(b: &Betta) -> Vec<Quad> {
