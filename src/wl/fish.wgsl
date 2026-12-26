@@ -164,11 +164,13 @@ fn shade(in: V) -> vec4f {
         let gaze = select(pose.eyes.zw, pose.eyes.xy, in.kind.x < 0.0);
         uv -= gaze * 17.0 * smoothstep(50.0, 27.0, r) / vec2f(2304.0, 1728.0);
         c = textureSample(skin_tex, smp, uv);
-        // a lit iris round the pupil, so that one sees where it looks
+        // a black eye: the iris barely shows round the pupil, and the light on it tells where it looks
         let ir = length(d - gaze * 17.0);
-        let iris = smoothstep(13.0, 18.0, ir) * smoothstep(33.0, 25.0, ir);
-        c = vec4f(c.rgb * (1.0 + 0.5 * iris) + vec3f(0.30, 0.20, 0.07) * iris * c.a * smoothstep(40.0, 32.0, r), c.a);
-        let g = d - vec2f(9.0, -17.0) - gaze * 3.0;
+        let ball = smoothstep(38.0, 30.0, r);
+        let iris = smoothstep(14.0, 19.0, ir) * smoothstep(33.0, 25.0, ir);
+        let grey = dot(c.rgb, vec3f(0.3, 0.6, 0.1));
+        c = vec4f(mix(c.rgb, vec3f(0.55, 0.60, 0.68) * grey * (0.30 + 0.35 * iris), ball), c.a);
+        let g = d - vec2f(9.0, -17.0) - gaze * 7.0;
         glint = 0.85 * smoothstep(7.5, 3.0, length(g)) + 0.25 * smoothstep(5.0, 1.5, length(d - vec2f(-12.0, 15.0)));
         // a dark gap opens behind the gill cover, and between the lips
         let w = (px - vec2f(1800.0, 850.0)) / vec2f(118.0, 150.0);
