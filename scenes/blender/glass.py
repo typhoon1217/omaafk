@@ -41,7 +41,7 @@ def path(points, soft=12):
 # behind; and the hose or cable that goes over the rim there, to be kept
 walls = [
     ([(362, 164), (497, 233), (497, 273), (362, 273)], [(362, 286), (482, 345), (482, 1122), (372, 1312), (362, 1312)],
-     2380 + (xx - 362) * 0.60, None, 0),
+     2380 + (xx - 362) * 0.60, [(530, 275), (522, 253), (510, 230), (489, 216), (469, 218), (446, 230), (428, 250), (417, 272)], 13),
     ([(2344, 164), (2204, 234), (2204, 273), (2344, 273)], [(2343, 286), (2219, 345), (2219, 1122), (2338, 1296), (2343, 1296)],
      2380 + (2343 - xx) * 0.60, [(2148, 274), (2160, 245), (2176, 225), (2194, 220), (2212, 232), (2224, 253), (2234, 272)], 17),
 ]
@@ -56,10 +56,19 @@ for over, under, source, line, thick in walls:
         m = m * (1 - mask(lambda d: d.line(path(line), fill=255, width=thick, joint="curve"), 1.2))
     a = a * (1 - m) + behind * m
 
-# the pump, hung on the outside of the left wall, with its cord; and the hook over the rim
-pump = np.asarray(Image.open(sys.argv[2]).convert("RGB"), np.float32)
-m = mask(lambda d: d.rectangle((196, 120, 361, 1215), fill=255), 1.0) * ramp(xx, 194, 206)[..., None]
-m = np.maximum(m, mask(lambda d: d.polygon([(358, 150), (384, 152), (400, 166), (400, 243), (377, 243), (377, 178), (358, 172)], fill=255), 0.8))
+# the pump hangs on the outside of the left wall, under the end of that hose, and is seen
+# through the glass: not where the water's surface is in front of it
+pump = Image.open(sys.argv[2]).convert("RGB")
+body = [(273, 222), (298, 222), (299, 246), (325, 252), (337, 262), (337, 522), (272, 523), (246, 518), (229, 505), (217, 474),
+        (210, 430), (207, 380), (207, 325), (211, 285), (219, 262), (232, 252), (250, 248), (272, 247)]
+K, AT = 0.95, (417, 268)  # its size there, and where its nozzle is
+move = (1 / K, 0, 285 - AT[0] / K, 0, 1 / K, 222 - AT[1] / K)
+pump = np.asarray(pump.transform((W, H), Image.AFFINE, move, Image.BICUBIC), np.float32)
+body = [(AT[0] + (x - 285) * K, AT[1] + (y - 222) * K) for x, y in body]
+seen = mask(lambda d: [d.polygon(q, fill=255) for w in walls[:1] for q in w[:2]], 1.2)
+shade = mask(lambda d: d.polygon([(x - 6, y + 14) for x, y in body], fill=255), 12) * seen
+a = a * (1 - 0.25 * shade)
+m = mask(lambda d: d.polygon(body, fill=255), 0.9) * seen * 0.94
 a = a * (1 - m) + pump * m
 
 # a scratch on the back glass
@@ -90,9 +99,13 @@ def tube(a, points, r, base, light, strength):
     return out
 
 
-# its hose, on from the rim to where the one in the picture comes out of the water
-a = tube(a, [(358, 146), (378, 148), (404, 156), (430, 168), (456, 184), (480, 202), (503, 224)], 7.5, (146, 138, 130), (100, 102, 103),
-         lambda x, y: 0.66 * ramp(x, 354, 364) * (1 - ramp(x, 494, 503)))
+# the pump's cord, through the glass as well
+a = tube(a, [(422, 552), (422, 572), (422, 592)], 9.5, (32, 31, 33), (34, 33, 33), lambda x, y: 0.92 * ramp(y, 552, 554) * (1 - 0.35 * (np.sin(y * 0.75) > 0.55)))
+a = tube(a, [(422, 588), (423, 660), (429, 760), (420, 870), (416, 960), (424, 1060), (430, 1186)], 5.5, (28, 27, 29), (36, 34, 33),
+         lambda x, y: 0.92 * ramp(y, 586, 590) * (1 - ramp(y, 1173, 1176)))
+# and the strap it hangs by, over the rim
+m = mask(lambda d: d.polygon([(441, 203), (457, 211), (457, 262), (441, 258)], fill=255), 0.8)
+a = a * (1 - m) + (np.float32([40, 40, 43]) + 26 * np.exp(-((xx - 445) / 3.0) ** 2)[..., None]) * m
 # the heater's, seen through the side wall
 a = tube(a, [(2234, 268), (2246, 310), (2262, 430), (2280, 720), (2286, 990), (2284, 1186)], 6, (30, 29, 30), (34, 33, 32),
          lambda x, y: 0.90 * ramp(y, 266, 274) * (1 - ramp(y, 1174, 1176)))

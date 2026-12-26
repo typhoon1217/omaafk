@@ -174,7 +174,7 @@ def take(picture, names, c, height, whole=False, only=None, cell=8, colour=1.0, 
 
 
 take("bamboo", {"BAMBOO": 6}, 2, 1150, whole=True, only=("BAMBOO_2", "BAMBOO_3", "BAMBOO_4"), colour=0.78, light=0.86)
-take("shoots", {"SHOOT": 4}, 2, 700, cell=4, colour=0.92)
+take("shoots", {"SHOOT": 4}, 2, 880, cell=4, colour=0.92)
 take("leaves", {"LEAF": 8}, 2, 960, cell=4)
 stems = ("ROTALA", "LIMNOPHILA", "LUDWIGIA", "HYGROPHILA", "CRYPT", "ANUBIAS", "MOSS", "STAUROGYNE")
 take("stems", dict.fromkeys(stems, 1), 2, 1512, cell=4, colour=0.95, light=0.94, gaps=(360, 1014, 1311))

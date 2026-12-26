@@ -945,7 +945,7 @@ mod tests {
             // mostly at its ease, with a dart now and then
             assert!(bent[0] > 1.0 && bent[1] < 0.40, "stiff, or kinked: {bent:?}");
             assert!(turned / 166.0 < 0.25, "restless: {turned}");
-            assert!(aspect < 1.0 || (quick > 5 && quick < 500 && fast > 1.4 * SIZE), "darts: {quick}, {fast}");
+            assert!(aspect < 1.0 || (quick > 5 && quick < 500 && fast > 1.2 * SIZE), "darts: {quick}, {fast}");
             assert!(depths[1] - depths[0] > 0.3, "one depth: {depths:?}");
             assert!(view[3] < surface(NEST[1]) || nested > 71.0, "no nest: {nested}");
             assert!(aspect < 1.0 || moved > 1.2, "hardly moved: {moved}");
@@ -959,11 +959,13 @@ mod tests {
         let mut among = 0;
         let mut deep = [1.0f32, 0.0];
         let mut faces = [0.0f32; 2];
+        let mut top = 0.0f32;
         let mut slanted = 0;
         let (mut still, mut flares, mut darts, mut nests, mut was) = (0, 0, 0, 0, (false, false, false));
         for _ in 0..3600 * 20 {
             b.update(0.05, Mood { working: 3, blocked: 0 }, ASPECT);
             deep = [b.z.min(deep[0]), b.z.max(deep[1])];
+            top = top.max(b.speed);
             faces[0] += (b.yaw.x.sin() > 0.5) as u32 as f32 / 72000.0;
             faces[1] += (b.yaw.x.sin() < -0.5) as u32 as f32 / 72000.0;
             slanted += (b.speed > 0.05 && b.pitch.x.abs() > 0.25) as u32;
@@ -982,6 +984,7 @@ mod tests {
             "an hour: still {still:.2}, among the plants {among:.2}, {flares} flares, {darts} darts, {nests} at the nest, toward and away {faces:.3?}, slanted for {} s",
             slanted / 20
         );
+        assert!(top > 1.4 * SIZE, "no real dart: {top}");
         assert!(faces.iter().all(|&f| f > 0.03), "always from the side: {faces:?}");
         assert!((0.5..0.9).contains(&still), "still {still}");
         assert!((1..=6).contains(&flares) && (10..=45).contains(&darts) && (1..=3).contains(&nests));
