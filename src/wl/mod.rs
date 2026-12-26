@@ -278,9 +278,9 @@ impl App {
             let pm = self.painter.paint(groups, p.scale as f32);
             let (w, h) = (pm.width() as i32, pm.height() as i32);
             let Ok((buffer, canvas)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { continue };
-            // tiny-skia: RGBA(미리 곱한 알파) → Wayland ARGB8888 (리틀엔디언 BGRA)
-            for (dst, src) in canvas.chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
-                dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+            // tiny-skia: premultiplied RGBA -> Wayland ARGB8888 (little-endian BGRA)
+            for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(pm.data().as_chunks::<4>().0) {
+                *dst = [src[2], src[1], src[0], src[3]];
             }
             let surf = p.layer.wl_surface();
             surf.set_buffer_scale(p.scale);
