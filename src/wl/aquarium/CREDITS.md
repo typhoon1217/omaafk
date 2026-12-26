@@ -10,7 +10,7 @@ mesh that the program bends as it swims.
 - `betta.webp`: the betta, without its breast fins
 - `fin.webp`: a breast fin
 - `winter.webp`, `spring.webp`, `summer.webp`, `autumn.webp`: the room and the empty tank; the alpha marks the window panes and the sand
-- `things.webp`: the leaves, bamboo, bushes, lantern, almond leaves and equipment, on one sheet (`../pieces.rs` says where)
+- `things.webp`: the leaves, bamboo, bushes, lawn, lantern and almond leaves, on one sheet (`../pieces.rs` says where)
 
 How they were made: `scenes/blender/cut.py`, `fish.py`, `tank.py`, then `pack.sh`.
 

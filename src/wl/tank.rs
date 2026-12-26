@@ -58,7 +58,7 @@ const fn stalk(piece: Piece, x: f32, z: f32, h: f32, lean: f32) -> Thing {
 }
 
 const fn bush(piece: Piece, x: f32, z: f32, h: f32) -> Thing {
-    Thing { up: -0.17 * h, ..thing(piece, x, z, h, 0.0, 0.35) }
+    Thing { up: -0.05 * h, ..thing(piece, x, z, h, 0.0, 0.35) }
 }
 
 /// What does not move
@@ -70,78 +70,84 @@ const fn flipped(t: Thing) -> Thing {
     Thing { flip: true, ..t }
 }
 
-/// The filter: its depth
-const FILTER_Z: f32 = 0.80;
+/// A strip of the lawn. It is low: the betta swims over it
+const fn turf(piece: Piece, x: f32, z: f32) -> Thing {
+    Thing { up: -0.018, ..thing(piece, x, z, TURF, 0.0, 0.0) }
+}
+/// How high the lawn stands
+pub const TURF: f32 = 0.080;
 
 /// Everything in the tank, its roots under the sand. The middle is left open, for the betta to come and go
-pub const THINGS: [Thing; 47] = [
-    // feathery stems along the back
-    thing(p::HORNWORT_1, 0.205, 0.93, 0.78, 0.05, 1.0),
-    thing(p::HORNWORT_2, 0.245, 0.88, 0.66, -0.04, 1.0),
-    flipped(thing(p::HORNWORT_3, 0.315, 0.95, 0.72, 0.03, 1.0)),
-    flipped(thing(p::HORNWORT_1, 0.735, 0.95, 0.62, 0.02, 1.0)),
-    thing(p::HORNWORT_4, 0.790, 0.92, 0.82, -0.05, 1.0),
-    flipped(thing(p::HORNWORT_2, 0.868, 0.86, 0.70, 0.06, 1.0)),
-    // bamboo, from the sand up through the surface
-    stalk(p::BAMBOO_1, 0.205, 0.78, 1.50, 0.01),
-    stalk(p::BAMBOO_2, 0.395, 0.84, 1.55, -0.012),
-    stalk(p::BAMBOO_3, 0.565, 0.66, 1.42, 0.012),
-    stalk(p::BAMBOO_4, 0.875, 0.74, 1.48, -0.02),
-    stalk(p::BAMBOO_5, 0.140, 0.52, 1.32, 0.035),
-    stalk(p::BAMBOO_6, 0.945, 0.40, 1.24, -0.035),
-    // the fern, leaf by leaf, fanning out from one foot
-    thing(p::LEAF_2, 0.272, 0.72, 0.80, 0.04, 0.8),
-    flipped(thing(p::LEAF_7, 0.280, 0.69, 0.74, 0.30, 0.8)),
-    thing(p::LEAF_3, 0.262, 0.66, 0.68, -0.24, 0.7),
-    flipped(thing(p::LEAF_4, 0.285, 0.62, 0.62, 0.52, 0.8)),
-    thing(p::LEAF_5, 0.264, 0.60, 0.57, -0.48, 0.8),
-    thing(p::LEAF_7, 0.268, 0.56, 0.66, -0.08, 0.9),
-    flipped(thing(p::LEAF_6, 0.280, 0.52, 0.56, 0.20, 0.7)),
-    thing(p::LEAF_4, 0.262, 0.48, 0.48, -0.36, 0.8),
-    thing(p::LEAF_8, 0.290, 0.45, 0.40, 0.62, 0.7),
-    flipped(thing(p::LEAF_1, 0.255, 0.42, 0.36, -0.70, 0.7)),
+pub const THINGS: [Thing; 58] = [
+    // bushy stems along the back
+    thing(p::LIMNOPHILA, 0.300, 0.93, 0.74, 0.02, 0.8),
+    thing(p::HYGROPHILA, 0.365, 0.89, 0.72, -0.03, 0.8),
+    thing(p::ROTALA, 0.415, 0.94, 0.62, 0.02, 0.8),
+    flipped(thing(p::ROTALA, 0.335, 0.81, 0.50, -0.05, 0.8)),
+    flipped(thing(p::LIMNOPHILA, 0.465, 0.955, 0.40, 0.03, 0.8)),
+    flipped(thing(p::ROTALA, 0.655, 0.95, 0.60, 0.03, 0.8)),
+    thing(p::LUDWIGIA, 0.690, 0.90, 0.72, -0.02, 0.8),
+    flipped(thing(p::HYGROPHILA, 0.762, 0.93, 0.80, 0.03, 0.8)),
+    flipped(thing(p::LUDWIGIA, 0.790, 0.86, 0.42, 0.03, 0.8)),
+    // bamboo, from the ground up through the surface
+    stalk(p::BAMBOO_2, 0.385, 0.85, 1.55, -0.012),
+    stalk(p::BAMBOO_3, 0.572, 0.66, 1.42, 0.012),
+    stalk(p::BAMBOO_4, 0.612, 0.77, 1.48, -0.02),
+    // sword plants, leaf by leaf: a big one, one by the lantern, and one in the corner
+    thing(p::LEAF_5, 0.278, 0.72, 0.74, 0.02, 0.9),
+    thing(p::LEAF_3, 0.284, 0.68, 0.70, 0.10, 0.9),
+    thing(p::LEAF_7, 0.270, 0.65, 0.66, -0.08, 0.9),
+    thing(p::LEAF_4, 0.287, 0.61, 0.58, 0.30, 0.9),
+    thing(p::LEAF_2, 0.268, 0.58, 0.56, -0.26, 0.9),
+    thing(p::LEAF_8, 0.280, 0.56, 0.54, 0.12, 0.9),
+    thing(p::LEAF_6, 0.264, 0.52, 0.48, -0.42, 0.9),
+    flipped(thing(p::LEAF_1, 0.288, 0.49, 0.44, 0.44, 0.9)),
+    flipped(thing(p::LEAF_8, 0.274, 0.46, 0.36, -0.10, 0.9)),
+    thing(p::LEAF_1, 0.822, 0.60, 0.40, -0.10, 0.9),
+    thing(p::LEAF_3, 0.828, 0.57, 0.40, 0.12, 0.9),
+    thing(p::LEAF_8, 0.825, 0.50, 0.33, 0.02, 0.9),
+    thing(p::LEAF_4, 0.830, 0.47, 0.30, 0.36, 0.9),
+    thing(p::LEAF_2, 0.105, 0.21, 0.40, -0.04, 0.9),
+    flipped(thing(p::LEAF_7, 0.112, 0.18, 0.46, 0.08, 0.9)),
+    thing(p::LEAF_4, 0.116, 0.14, 0.34, 0.26, 0.9),
     // the lantern
-    Thing { piece: p::LANTERN, x: 0.735, z: 0.50, h: 0.86, up: -0.035, lean: 0.0, flip: false, wide: 1.0, sway: 0.0 },
-    // a few leaves by it
-    thing(p::LEAF_7, 0.845, 0.62, 0.52, -0.26, 0.8),
-    flipped(thing(p::LEAF_4, 0.858, 0.57, 0.48, 0.30, 0.8)),
-    thing(p::LEAF_8, 0.655, 0.60, 0.30, 0.20, 0.7),
-    // low bushes, nearer
-    bush(p::BUSH_1, 0.395, 0.56, 0.27),
-    bush(p::BUSH_2, 0.625, 0.36, 0.25),
-    flipped(bush(p::BUSH_3, 0.820, 0.33, 0.30)),
-    bush(p::BUSH_4, 0.195, 0.30, 0.29),
-    flipped(bush(p::BUSH_1, 0.885, 0.24, 0.32)),
-    bush(p::BUSH_2, 0.150, 0.20, 0.28),
-    flipped(bush(p::BUSH_4, 0.470, 0.90, 0.26)),
-    bush(p::BUSH_3, 0.640, 0.92, 0.28),
-    // what keeps the water clean and warm, along the back
-    gear(p::FILTER, 0.893, FILTER_Z, 0.68, -0.012),
-    // the heater by the lantern, its cable up out of the water
-    gear(p::HEATER, 0.838, 0.950, 0.58, 0.06),
-    gear(p::CABLE, 0.8265, 0.951, 0.86, 0.60),
-    // the thermometer in the corner, just under the surface
-    gear(p::THERMOMETER, 0.176, 0.975, 0.32, 0.67),
-    // leaves of Indian almond, fallen on the sand, and two that lean on the bamboo
-    // and the lantern
-    gear(p::FALLEN_1, 0.500, 0.30, 0.070, -0.004),
-    flipped(gear(p::FALLEN_2, 0.350, 0.17, 0.066, -0.004)),
-    flipped(gear(p::FALLEN_1, 0.560, 0.80, 0.075, -0.004)),
-    thing(p::ALMOND_2, 0.535, 0.70, 0.27, 0.42, 0.25),
-    thing(p::ALMOND_1, 0.672, 0.43, 0.22, -0.50, 0.25),
-    // right at the front glass, in the corners
-    thing(p::LEAF_2, 0.080, 0.09, 0.54, 0.05, 0.8),
-    flipped(thing(p::LEAF_4, 0.095, 0.13, 0.38, 0.36, 0.8)),
-    thing(p::LEAF_7, 0.992, 0.05, 0.54, -0.12, 0.8),
-    flipped(thing(p::LEAF_1, 0.980, 0.10, 0.34, -0.45, 0.8)),
+    Thing { piece: p::LANTERN, x: 0.725, z: 0.51, h: 0.84, up: -0.035, lean: 0.0, flip: false, wide: 1.0, sway: 0.0 },
+    // low bushes in the lawn
+    bush(p::CRYPT, 0.345, 0.60, 0.25),
+    bush(p::STAUROGYNE, 0.415, 0.62, 0.24),
+    bush(p::ANUBIAS, 0.655, 0.43, 0.23),
+    bush(p::MOSS, 0.790, 0.42, 0.20),
+    flipped(bush(p::CRYPT, 0.875, 0.30, 0.22)),
+    bush(p::STAUROGYNE, 0.930, 0.23, 0.24),
+    bush(p::CRYPT, 0.158, 0.25, 0.20),
+    flipped(bush(p::MOSS, 0.525, 0.72, 0.17)),
+    // the lawn
+    flipped(turf(p::TURF_4, 0.225, 0.150)),
+    turf(p::TURF_4, 0.530, 0.163),
+    flipped(turf(p::TURF_4, 0.835, 0.176)),
+    turf(p::TURF_1, 0.240, 0.270),
+    flipped(turf(p::TURF_1, 0.500, 0.283)),
+    turf(p::TURF_1, 0.800, 0.296),
+    flipped(turf(p::TURF_2, 0.250, 0.400)),
+    turf(p::TURF_2, 0.550, 0.413),
+    flipped(turf(p::TURF_2, 0.810, 0.426)),
+    turf(p::TURF_3, 0.280, 0.540),
+    flipped(turf(p::TURF_3, 0.530, 0.553)),
+    turf(p::TURF_3, 0.790, 0.566),
+    flipped(turf(p::TURF_4, 0.300, 0.690)),
+    turf(p::TURF_4, 0.510, 0.703),
+    flipped(turf(p::TURF_4, 0.770, 0.716)),
+    turf(p::TURF_1, 0.325, 0.840),
+    flipped(turf(p::TURF_1, 0.550, 0.853)),
+    turf(p::TURF_1, 0.775, 0.866),
+    // leaves of Indian almond, fallen on it
+    gear(p::FALLEN_1, 0.480, 0.255, 0.058, 0.004),
+    flipped(gear(p::FALLEN_2, 0.385, 0.160, 0.052, -0.002)),
+    flipped(gear(p::FALLEN_1, 0.560, 0.525, 0.058, 0.006)),
 ];
 
-/// Where the filter lets its air out: x, y, depth
-pub fn outlet() -> [f32; 3] {
-    let t = THINGS.iter().find(|t| t.z == FILTER_Z).expect("a filter");
-    let [x, y, _, h] = t.rect();
-    [x, y + h, t.z - 0.005]
-}
+/// Where the filter in the backdrop lets its air out: x, y, depth
+pub const OUTLET: [f32; 3] = [0.1937 * ASPECT, 0.424, 0.93];
 
 impl Thing {
     /// Foot x, foot y, width, height on the backdrop
@@ -207,9 +213,14 @@ pub fn quads(b: &Betta) -> Vec<Quad> {
             uv,
             more: [t.z, t.sway, i as f32 * 1.7, PIECE],
             // no two alike, and darker in among the others
-            extra: [t.lean, surface(t.z), 1.04 - 0.24 * t.z - 0.13 * ((i * 7) % 5) as f32 / 4.0, ground(t.z)],
+            extra: [
+                t.lean,
+                surface(t.z),
+                if t.h == TURF { 1.75 } else { 1.10 } - 0.24 * t.z - 0.13 * ((i * 7) % 5) as f32 / 4.0,
+                ground(t.z),
+            ],
         });
-        if t.up < 0.05 {
+        if t.h > TURF {
             out.push(shadow(r[0], t.z, (r[2] * 1.15).clamp(0.09, 0.40), 0.40));
         }
     }
