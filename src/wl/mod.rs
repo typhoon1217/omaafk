@@ -14,6 +14,7 @@ mod pieces;
 mod tank;
 
 use crate::args::Args;
+use crate::config::Config;
 use crate::status::{self, Herdr, Summary};
 use crate::theme::{self, Theme};
 use crate::widget::{self, Content, Ctx, Widget, layout, render::Renderer};
@@ -85,6 +86,8 @@ type LayoutKey = ((u32, u32), Vec<(u32, u32)>);
 
 struct PerOutput {
     output: wl_output::WlOutput,
+    /// The GPU scene on this monitor
+    scene: String,
     full: Option<Full>,
     widgets: Vec<WidgetSurf>,
     /// What the current layout was computed from: monitor size and natural card sizes
@@ -109,6 +112,9 @@ struct App {
     pointer: Option<wl_pointer::WlPointer>,
 
     gpu: Option<gpu::Gpu>,
+    cfg: Config,
+    /// --scene: on every monitor, whatever the config says
+    scene: Option<String>,
     renderer: Renderer,
     owl_painter: crate::owl::Painter,
     widgets: Vec<Widget>,
@@ -142,7 +148,6 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
     let shm = Shm::bind(&globals, &qh).map_err(io::Error::other)?;
     let pool = SlotPool::new(1 << 20, &shm).map_err(io::Error::other)?;
 
-    let scene = args.value("--scene").unwrap_or(&cfg.gpu_scene).to_owned();
     let scale = args.num("--scale").unwrap_or(cfg.gpu_scale);
     let season = tank::season(args.value("--season").unwrap_or(&cfg.season));
     let fps: u32 = args.num("--fps").filter(|&f: &u32| f > 0).unwrap_or(cfg.gpu_fps);
@@ -164,7 +169,9 @@ pub fn run_with(args: &Args, mode: Mode, mut children: Vec<Child>) -> io::Result
         screens: Vec::new(),
         keyboard: None,
         pointer: None,
-        gpu: (mode == Mode::Gpu).then(|| gpu::Gpu::new(&scene, scale, season)),
+        gpu: (mode == Mode::Gpu).then(|| gpu::Gpu::new(scale, season)),
+        cfg,
+        scene: args.value("--scene").map(str::to_owned),
         renderer,
         owl_painter,
         widgets: if args.has("--no-panel") || args.has("--no-widgets") {
@@ -242,7 +249,10 @@ impl App {
         }
         let info = self.outputs.info(&output);
         let scale = info.as_ref().map(|i| i.scale_factor).unwrap_or(1);
-        let out_name = info.and_then(|i| i.name);
+        let (out_name, about) = info.map(|i| (i.name, i.description)).unwrap_or_default();
+        let scene = self.scene.clone().unwrap_or_else(|| {
+            self.cfg.scene_on(out_name.as_deref().unwrap_or_default(), about.as_deref().unwrap_or_default()).to_owned()
+        });
         // 전체화면 표면 (GPU 장면 또는 투명 입력 막)
         let ns = if self.mode == Mode::Gpu { "omaafk-scene" } else { "omaafk-catcher" };
         let surface = self.compositor.create_surface(qh);
@@ -297,7 +307,7 @@ impl App {
                 last: None,
             });
         }
-        self.screens.push(PerOutput { output, full: Some(full), widgets, layout_key: None, betta: None });
+        self.screens.push(PerOutput { output, scene, full: Some(full), widgets, layout_key: None, betta: None });
     }
 
     fn draw_scenes(&mut self, groups: Option<&status::Groups>) {
@@ -314,15 +324,13 @@ impl App {
             };
         }
         let n = each.len().min(16) as f32;
-        let scale = gpu.scale;
         let t = self.started.elapsed().as_secs_f32();
-        let aquarium = gpu.is_aquarium();
         let mood = betta::Mood { working: s.working as u32, blocked: s.blocked as u32 };
         for (i, scr) in self.screens.iter_mut().enumerate() {
             let Some(full) = scr.full.as_mut().filter(|f| f.configured) else { continue };
             let Some(target) = full.target.as_mut() else { continue };
             let aspect = full.size.0 as f32 / full.size.1.max(1) as f32;
-            let betta = if aquarium {
+            let betta = if target.is_aquarium() {
                 let (b, last) = scr.betta.get_or_insert_with(|| (betta::Betta::new(0x9e37_79b9 ^ i as u32), t));
                 b.update(t - *last, mood, aspect);
                 *last = t;
@@ -336,8 +344,8 @@ impl App {
                 aspect: full.size.0 as f32 / full.size.1.max(1) as f32,
                 alert: if s.blocked > 0 { 1.0 } else { 0.0 },
                 n,
-                res_y: (full.size.1 / scale).max(1) as f32,
-                season: gpu.season as f32,
+                res_y: (full.size.1 / target.scale).max(1) as f32,
+                season: gpu.season() as f32,
                 _pad: 0.0,
                 agents,
                 betta: betta.map_or([[0.0; 4]; 2], |b| b.params()),
@@ -566,9 +574,9 @@ impl LayerShellHandler for App {
                 if let Some(gpu) = self.gpu.as_mut() {
                     if full.target.is_none() {
                         let surf = full.layer.wl_surface().id().as_ptr() as *mut std::ffi::c_void;
-                        full.target = unsafe { gpu.target(display, surf) };
+                        full.target = unsafe { gpu.target(&scr.scene, display, surf) };
                         if full.target.is_some() {
-                            eprintln!("omaafk: GPU {}", gpu.adapter_name());
+                            eprintln!("omaafk: {} on GPU {}", scr.scene, gpu.adapter_name());
                         }
                     }
                     if let Some(t) = full.target.as_mut() {

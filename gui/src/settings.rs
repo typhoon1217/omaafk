@@ -1,9 +1,10 @@
 //! omaafk's files as the window sees them: config.toml and the widgets. Changes are made in place,
 //! so comments and anything the window does not know stay as they are.
 
+use crate::hypr::{Monitor, entry_for};
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item, Table, Value};
 
 const DEFAULT: &str = include_str!("../../src/default.toml");
 
@@ -80,6 +81,48 @@ impl Config {
 
     pub fn on(&self, key: &str) -> bool {
         self.get(key, Item::as_bool).unwrap_or_default()
+    }
+
+    fn own(&self) -> Vec<&str> {
+        let table = self.doc.get("monitors").and_then(Item::as_table_like);
+        table.map(|t| t.iter().map(|(k, _)| k).collect()).unwrap_or_default()
+    }
+
+    /// The GPU scene on a monitor, and whether it is one of its own. As omaafk's Config::scene_on
+    pub fn scene_on(&self, m: &Monitor) -> (String, bool) {
+        entry_for(self.own().into_iter(), &m.name, &m.description)
+            .and_then(|key| self.doc["monitors"][key].as_str())
+            .map_or_else(|| (self.text("gpu_scene"), false), |s| (s.to_owned(), true))
+    }
+
+    /// Gives one monitor a scene of its own
+    pub fn set_on(&mut self, m: &Monitor, scene: &str) -> io::Result<()> {
+        *self = Self::open(self.path.clone())?;
+        // where the file names it by its description, that entry is the one to change
+        let own = self.own().into_iter();
+        let key = entry_for(own, &m.name, &m.description).unwrap_or(&m.name).to_owned();
+        let table = self.doc.entry("monitors").or_insert_with(|| Item::Table(Table::new()));
+        let table = table
+            .as_table_like_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "monitors is not a table"))?;
+        let mut value = Value::from(scene);
+        if let Some(old) = table.get(&key).and_then(Item::as_value) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        table.insert(&key, Item::Value(value));
+        write(&self.path, &self.doc.to_string())
+    }
+
+    /// The same GPU scene on all these monitors. What is said about others stays
+    pub fn set_everywhere(&mut self, monitors: &[Monitor], scene: &str) -> io::Result<()> {
+        *self = Self::open(self.path.clone())?;
+        for m in monitors {
+            while let Some(key) = entry_for(self.own().into_iter(), &m.name, &m.description).map(str::to_owned) {
+                self.doc["monitors"].as_table_like_mut().and_then(|t| t.remove(&key));
+            }
+        }
+        put(&mut self.doc, "gpu_scene", scene);
+        write(&self.path, &self.doc.to_string())
     }
 
     /// Changes a key and saves. What else was changed in the file meanwhile is kept
@@ -202,6 +245,28 @@ mod tests {
         fs::write(&path, "gpu_fps = = 3").unwrap();
         assert!(c.set("status", true).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "gpu_fps = = 3");
+        // one monitor of three gets its own scene, and loses it again; one that is not here keeps its own
+        let monitor = |name: &str, about: &str| Monitor {
+            name: name.into(),
+            description: about.into(),
+            logical_height: 1080,
+            focused: false,
+        };
+        let here = [monitor("eDP-1", "ACME Panel"), monitor("DP-1", "ACME Wide 34"), monitor("DP-2", "")];
+        fs::write(&path, "gpu_fps = 30\n").unwrap();
+        c.set_on(&here[0], "aurora").unwrap();
+        c.set("gpu_scene", "fire").unwrap();
+        let text = "gpu_fps = 30\ngpu_scene = \"fire\"\n\n[monitors]\neDP-1 = \"aurora\"\n";
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        fs::write(&path, format!("{text}\"wide 34\" = \"valley\" # big\nDP-9 = \"valley\"\n")).unwrap();
+        c.set_on(&here[1], "aquarium").unwrap();
+        let scenes: Vec<_> = here.iter().map(|m| c.scene_on(m)).collect();
+        let own = |s: &str, own| (s.to_owned(), own);
+        assert_eq!(scenes, [own("aurora", true), own("aquarium", true), own("fire", false)]);
+        assert!(fs::read_to_string(&path).unwrap().contains("\"wide 34\" = \"aquarium\" # big\n"));
+        c.set_everywhere(&here, "valley").unwrap();
+        assert!(here.iter().all(|m| c.scene_on(m) == own("valley", false)));
+        assert!(fs::read_to_string(&path).unwrap().ends_with("[monitors]\nDP-9 = \"valley\"\n"));
         // a link stays a link
         let real = dir.join("real.toml");
         fs::write(&real, "status = true\n").unwrap();

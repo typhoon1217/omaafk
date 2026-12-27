@@ -1,6 +1,7 @@
 //! 설정: ~/.config/omaafk/config.toml (없으면 기본값)
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub const DEFAULT_TOML: &str = include_str!("default.toml");
@@ -17,6 +18,8 @@ pub struct Config {
     pub gpu_fps: u32,
     pub gpu_scale: u32,
     pub pause_wallpaper: bool,
+    /// GPU scenes for single monitors: connector ("DP-1") or a part of the monitor's description
+    pub monitors: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -31,6 +34,7 @@ impl Default for Config {
             gpu_fps: 30,
             gpu_scale: 4,
             pause_wallpaper: true,
+            monitors: BTreeMap::new(),
         }
     }
 }
@@ -51,6 +55,12 @@ pub fn data_dir() -> PathBuf {
 }
 
 impl Config {
+    /// The GPU scene for a monitor
+    pub fn scene_on(&self, name: &str, description: &str) -> &str {
+        let own = crate::hypr::entry_for(self.monitors.keys().map(String::as_str), name, description);
+        own.map_or(&self.gpu_scene, |key| &self.monitors[key])
+    }
+
     /// 재생할 영상: 설정값, 비었으면 `omaafk fetch` 로 받은 기본 영상
     pub fn video_path(&self) -> PathBuf {
         if self.video_file.is_empty() {
@@ -88,4 +98,23 @@ pub fn show() -> std::io::Result<()> {
     println!("# {}{}", p.display(), if p.exists() { "" } else { " (missing: defaults)" });
     println!("{:#?}", load());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scene_for_each_monitor() {
+        let c: Config = toml::from_str(
+            "gpu_scene = \"fire\"\n[monitors]\nDP-1 = \"valley\"\n\"acme wide\" = \"aquarium\"\nacme = \"aurora\"\n",
+        )
+        .unwrap();
+        // the connector comes first, then the longest text found in the description
+        assert_eq!(c.scene_on("DP-1", "ACME Wide 34"), "valley");
+        assert_eq!(c.scene_on("DP-10", "ACME Wide 34"), "aquarium");
+        assert_eq!(c.scene_on("DP-2", "ACME Tall"), "aurora");
+        assert_eq!(c.scene_on("eDP-1", ""), "fire");
+        assert_eq!(toml::from_str::<Config>(DEFAULT_TOML).unwrap().scene_on("eDP-1", "x"), "fire");
+    }
 }

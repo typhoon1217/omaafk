@@ -26,3 +26,10 @@ gpu_scale = 4
 
 # Pause Omarchy's animated wallpaper (owe) while the screensaver is up
 pause_wallpaper = true
+
+# With mode = "gpu", a monitor can have a scene of its own; the others show gpu_scene.
+# Name it by its connector or by a part of its description (see `hyprctl monitors`).
+# This part has to stay at the end of the file.
+[monitors]
+# HDMI-A-1 = "aquarium"
+# "Dell U3423WE" = "aurora"

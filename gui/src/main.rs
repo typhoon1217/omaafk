@@ -2,6 +2,9 @@
 //! Every change is saved at once to ~/.config/omaafk/config.toml, which the screensaver reads
 //! when it starts. Colours follow the Omarchy theme, also while the window is open.
 
+#[allow(dead_code)]
+#[path = "../../src/hypr.rs"]
+mod hypr;
 mod settings;
 #[allow(dead_code)]
 #[path = "../../src/theme.rs"]
@@ -12,6 +15,7 @@ use gpui::{
     PathPromptOptions, Rgba, ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
     img, prelude::*, px, rgba, size,
 };
+use hypr::Monitor;
 use settings::{Config, Widget};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
@@ -64,17 +68,28 @@ const SCENES: [Scene; 8] = [
     scene!("ascii", "pet", "ascii-pet", "Sleepy dog", "강아지", TERMINAL),
 ];
 
-/// The scene the config names
-fn chosen(c: &Config) -> usize {
+fn find(mode: &str, name: &str) -> Option<usize> {
+    SCENES.iter().position(|s| s.mode == mode && s.name == name)
+}
+
+/// The scene the config names, for all monitors or for one
+fn chosen(c: &Config, monitor: Option<&Monitor>) -> usize {
     let mode = c.text("mode");
-    let name = if mode == "video" { String::new() } else { c.text(&format!("{mode}_scene")) };
-    SCENES.iter().position(|s| s.mode == mode && s.name == name).unwrap_or(2)
+    let name = match (mode.as_str(), monitor) {
+        ("video", _) => String::new(),
+        ("gpu", Some(m)) => c.scene_on(m).0,
+        _ => c.text(&format!("{mode}_scene")),
+    };
+    find(&mode, &name).unwrap_or(2)
 }
 
 struct Panel {
     /// or why it cannot be read
     config: Result<Config, String>,
     widgets: Vec<Widget>,
+    monitors: Vec<Monitor>,
+    /// The monitor scenes are being chosen for (its connector), or all of them
+    only: Option<String>,
     installed: bool,
     theme: Theme,
     stamp: String,
@@ -111,8 +126,15 @@ impl Panel {
             }
         })
         .detach();
+        let config = Config::load().map_err(|e| e.to_string());
+        let monitors = hypr::monitors();
+        // where monitors differ already, begin with the one the window is on
+        let differ = config.as_ref().is_ok_and(|c| c.text("mode") == "gpu" && monitors.iter().any(|m| c.scene_on(m).1));
+        let here = monitors.iter().find(|m| m.focused).filter(|_| differ && monitors.len() > 1);
         Panel {
-            config: Config::load().map_err(|e| e.to_string()),
+            only: here.map(|m| m.name.clone()),
+            config,
+            monitors,
             widgets: settings::widgets(),
             installed: settings::installed(),
             theme: theme::load(),
@@ -135,9 +157,13 @@ impl Panel {
         if stamp != self.stamp {
             (self.theme, self.font) = (theme::load(), font());
         }
-        if (&config, &widgets, installed, &stamp) != (&self.config, &self.widgets, self.installed, &self.stamp) {
+        let monitors = hypr::monitors();
+        if (&config, &widgets, installed, &stamp) != (&self.config, &self.widgets, self.installed, &self.stamp)
+            || !monitors.iter().map(|m| &m.name).eq(self.monitors.iter().map(|m| &m.name))
+        {
             cx.notify();
         }
+        self.monitors = monitors;
         (self.config, self.widgets, self.installed, self.stamp) = (config, widgets, installed, stamp);
     }
 
@@ -155,9 +181,29 @@ impl Panel {
         self.done(result, cx);
     }
 
+    /// The monitor scenes are being chosen for; none if that is all of them
+    fn monitor(&self) -> Option<&Monitor> {
+        let only = self.only.as_ref().filter(|_| self.monitors.len() > 1)?;
+        self.monitors.iter().find(|m| m.name == *only)
+    }
+
+    /// The scenes to choose from: videos and terminal scenes are for all monitors at once
+    fn offered(&self) -> Vec<usize> {
+        let one = self.monitor().is_some();
+        (0..SCENES.len()).filter(|&i| !one || SCENES[i].mode == "gpu").collect()
+    }
+
     fn choose(&mut self, i: usize, cx: &mut Context<Self>) {
         let s = &SCENES[i];
-        if s.mode != "video" {
+        if s.mode == "gpu" {
+            let (one, all) = (self.monitor().cloned(), self.monitors.clone());
+            let result = match (&mut self.config, one) {
+                (Ok(c), Some(m)) => c.set_on(&m, s.name).map_err(|e| e.to_string()),
+                (Ok(c), None) => c.set_everywhere(&all, s.name).map_err(|e| e.to_string()),
+                (Err(e), _) => Err(e.clone()),
+            };
+            self.done(result, cx);
+        } else if s.mode != "video" {
             self.set(&format!("{}_scene", s.mode), s.name, cx);
         }
         if self.problem.is_none() {
@@ -218,10 +264,12 @@ impl Panel {
         if m.control || m.alt || m.platform {
             return;
         }
-        let now = self.config.as_ref().map_or(0, chosen);
+        let offered = self.offered();
+        let now = self.config.as_ref().map_or(0, |c| chosen(c, self.monitor()));
+        let at = offered.iter().position(|&i| i == now);
         match e.keystroke.key.as_str() {
-            "left" => self.choose((now + SCENES.len() - 1) % SCENES.len(), cx),
-            "right" => self.choose((now + 1) % SCENES.len(), cx),
+            "left" => self.choose(offered[at.map_or(0, |n| (n + offered.len() - 1) % offered.len())], cx),
+            "right" => self.choose(offered[at.map_or(0, |n| (n + 1) % offered.len())], cx),
             "enter" if !e.is_held => self.start(cx),
             "escape" | "q" => window.remove_window(),
             _ => {}
@@ -342,11 +390,11 @@ impl Panel {
     }
 
     /// One of a few values in a row. What the file says is offered too when it is none of them
-    fn choice<T: Clone + PartialEq + ToString + 'static>(
+    fn choice<T: Clone + PartialEq + ToString + 'static, L: Into<SharedString>>(
         &self,
         id: &'static str,
         now: T,
-        options: Vec<(T, &'static str)>,
+        options: Vec<(T, L)>,
         cx: &mut Context<Self>,
         act: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
     ) -> AnyElement {
@@ -411,10 +459,28 @@ impl Panel {
         div().pt_5().pb_2().text_sm().text_color(self.fg(0.6)).child(text).into_any_element()
     }
 
+    /// All monitors or one of them, each with the scene it shows
+    fn monitor_tabs(&self, c: &Config, cx: &mut Context<Self>) -> AnyElement {
+        let gpu = c.text("mode") == "gpu";
+        let mut tabs = vec![(String::new(), SharedString::from(tr("All monitors", "모든 모니터")))];
+        tabs.extend(self.monitors.iter().map(|m| {
+            let scene = SCENES[chosen(c, Some(m))].title[*KOREAN as usize];
+            let label = if gpu { format!("{} · {scene}", m.name) } else { m.name.clone() };
+            (m.name.clone(), label.into())
+        }));
+        let now = self.monitor().map(|m| m.name.clone()).unwrap_or_default();
+        let tabs = self.choice("monitor", now, tabs, cx, |p, v, cx| {
+            p.only = Some(v).filter(|v| !v.is_empty());
+            cx.notify();
+        });
+        div().flex().flex_wrap().pb_3().child(tabs).into_any_element()
+    }
+
     fn options(&self, c: &Config, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let scene = &SCENES[chosen(c)];
+        let scene = &SCENES[chosen(c, self.monitor())];
         let mut rows = Vec::new();
-        if (scene.mode, scene.name) == ("gpu", "aquarium") {
+        let tank = |m: &Monitor| c.scene_on(m).0 == "aquarium";
+        if scene.mode == "gpu" && (scene.name == "aquarium" || self.monitors.iter().any(tank)) {
             let seasons = vec![
                 ("auto".to_owned(), tr("today's", "오늘 날짜")),
                 ("winter".to_owned(), tr("winter", "겨울")),
@@ -535,16 +601,15 @@ impl Render for Panel {
         let mut body = div().flex().flex_none().flex_col().w_full().max_w(px(1000.0)).px_6().pb_6();
         match &self.config {
             Ok(c) => {
-                let now = chosen(c);
+                let now = chosen(c, self.monitor());
+                // all monitors: marked only where all of them show it
+                let same = self.monitor().is_some() || self.monitors.iter().all(|m| chosen(c, Some(m)) == now);
                 body = body
                     .child(self.heading(tr("Scene", "장면")))
-                    .child(
-                        div()
-                            .grid()
-                            .grid_cols(columns)
-                            .gap_3()
-                            .children((0..SCENES.len()).map(|i| self.card(i, i == now, cx)).collect::<Vec<_>>()),
-                    )
+                    .when(self.monitors.len() > 1, |d| d.child(self.monitor_tabs(c, cx)))
+                    .child(div().grid().grid_cols(columns).gap_3().children(
+                        self.offered().into_iter().map(|i| self.card(i, same && i == now, cx)).collect::<Vec<_>>(),
+                    ))
                     .child(self.heading(tr("Options", "설정")))
                     .child(
                         div().flex().flex_col().rounded(self.radius()).bg(self.fg(0.035)).children(self.options(c, cx)),

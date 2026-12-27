@@ -27,13 +27,15 @@ pub struct Gpu {
     adapter: Option<wgpu::Adapter>,
     device: Option<wgpu::Device>,
     queue: Option<wgpu::Queue>,
-    res: Option<Resources>,
-    scene_entry: &'static str,
-    pub scale: u32,
-    pub season: usize,
+    /// One for each scene shown: monitors with the same scene share it
+    res: Vec<Resources>,
+    scale: u32,
+    season: usize,
 }
 
 struct Resources {
+    /// The scene's fragment shader
+    scene: &'static str,
     format: wgpu::TextureFormat,
     uniforms: wgpu::Buffer,
     scene_pipeline: wgpu::RenderPipeline,
@@ -200,6 +202,12 @@ struct FishTarget {
     samples: wgpu::TextureView,
     depth: wgpu::TextureView,
     picture: wgpu::TextureView,
+}
+
+impl Target {
+    pub fn is_aquarium(&self) -> bool {
+        self.scene == "fs_aquarium"
+    }
 }
 
 impl FishRes {
@@ -377,8 +385,13 @@ impl FishRes {
     }
 }
 
-/// 출력(모니터) 하나의 화면
+/// 출력(모니터) 하나의 화면. 장면은 모니터마다 다를 수 있다.
 pub struct Target {
+    scene: &'static str,
+    /// The scene is worked out at 1/scale of the resolution
+    pub scale: u32,
+    /// Which of Gpu.res draws it, known once it has a size
+    res: usize,
     surface: wgpu::Surface<'static>,
     config: Option<wgpu::SurfaceConfiguration>,
     low: Option<(wgpu::TextureView, wgpu::BindGroup)>,
@@ -388,25 +401,22 @@ pub struct Target {
 }
 
 impl Gpu {
-    pub fn new(scene: &str, scale: u32, season: usize) -> Self {
+    pub fn new(scale: u32, season: usize) -> Self {
         let instance =
             wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
-        // Scenes with fine detail (leaves, the aquarium's caustics) cap the render divisor so they stay sharp
-        let (scene_entry, max_scale) = match scene {
-            "aurora" => ("fs_aurora", 8),
-            "aquarium" => ("fs_aquarium", 2),
-            "valley" | "stream" => ("fs_valley", 2),
-            _ => ("fs_fire", 8),
-        };
-        let scale = scale.clamp(1, max_scale);
-        Gpu { instance, adapter: None, device: None, queue: None, res: None, scene_entry, scale, season }
+        Gpu { instance, adapter: None, device: None, queue: None, res: Vec::new(), scale, season }
     }
 
     /// Wayland 표면으로 그릴 대상을 만든다.
     ///
     /// # Safety
     /// `display` 와 `surface` 는 이 Target 보다 오래 살아 있는 Wayland 객체여야 한다.
-    pub unsafe fn target(&mut self, display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) -> Option<Target> {
+    pub unsafe fn target(
+        &mut self,
+        scene: &str,
+        display: *mut std::ffi::c_void,
+        surface: *mut std::ffi::c_void,
+    ) -> Option<Target> {
         use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle};
         let rd = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(NonNull::new(display)?));
         let rw = RawWindowHandle::Wayland(WaylandWindowHandle::new(NonNull::new(surface)?));
@@ -438,20 +448,29 @@ impl Gpu {
             self.device = Some(device);
             self.queue = Some(queue);
         }
-        Some(Target { surface, config: None, low: None, frame: 0, fish: None })
+        // Scenes with fine detail (leaves, the aquarium's caustics) cap the render divisor so they stay sharp
+        let (scene, max_scale) = match scene {
+            "aurora" => ("fs_aurora", 8),
+            "aquarium" => ("fs_aquarium", 2),
+            "valley" | "stream" => ("fs_valley", 2),
+            _ => ("fs_fire", 8),
+        };
+        let scale = self.scale.clamp(1, max_scale);
+        Some(Target { scene, scale, res: 0, surface, config: None, low: None, frame: 0, fish: None })
     }
 
-    pub fn is_aquarium(&self) -> bool {
-        self.scene_entry == "fs_aquarium"
+    pub fn season(&self) -> usize {
+        self.season
     }
 
     pub fn adapter_name(&self) -> String {
         self.adapter.as_ref().map(|a| a.get_info().name).unwrap_or_default()
     }
 
-    fn resources(&mut self, format: wgpu::TextureFormat) -> &Resources {
-        if self.res.as_ref().is_some_and(|r| r.format == format) {
-            return self.res.as_ref().unwrap();
+    /// What draws this scene, as an index into `res`
+    fn resources(&mut self, scene: &'static str, format: wgpu::TextureFormat) -> usize {
+        if let Some(i) = self.res.iter().position(|r| (r.scene, r.format) == (scene, format)) {
+            return i;
         }
         let device = self.device.as_ref().unwrap();
         let scene_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -501,8 +520,8 @@ impl Gpu {
                 tex_entry(4, wgpu::TextureViewDimension::D2),
             ],
         });
-        let aquarium = self.scene_entry == "fs_aquarium";
-        let [room_view, things_view] = pictures(device, self.queue.as_ref().unwrap(), self.scene_entry, self.season);
+        let aquarium = scene == "fs_aquarium";
+        let [room_view, things_view] = pictures(device, self.queue.as_ref().unwrap(), scene, self.season);
         let sprite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -568,11 +587,11 @@ impl Gpu {
                     cache: None,
                 })
             };
-        let scene_pipeline = pipeline(&scene_mod, self.scene_entry, &[&scene_layout], format);
+        let scene_pipeline = pipeline(&scene_mod, scene, &[&scene_layout], format);
         // the aquarium's blit draws the room and the tank at full resolution
         // over the light (caustics, shafts) worked out at low resolution
         let fish = aquarium.then(|| FishRes::new(device, self.queue.as_ref().unwrap()));
-        let (blit_pipeline, finishes) = match self.scene_entry {
+        let (blit_pipeline, finishes) = match scene {
             "fs_aquarium" => (pipeline(&scene_mod, "fs_aquarium_comp", &[&scene_layout, &blit_layout], format), true),
             "fs_aurora" => (pipeline(&scene_mod, "fs_aurora_comp", &[&scene_layout, &blit_layout], format), true),
             _ => (pipeline(&blit_mod, "fs_blit", &[&blit_layout], format), false),
@@ -628,7 +647,8 @@ impl Gpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        self.res = Some(Resources {
+        self.res.push(Resources {
+            scene,
             format,
             uniforms,
             scene_pipeline,
@@ -640,7 +660,7 @@ impl Gpu {
             fish,
             things,
         });
-        self.res.as_ref().unwrap()
+        self.res.len() - 1
     }
 
     /// 표면 크기가 정해지거나 바뀌었을 때 (물리 픽셀)
@@ -662,10 +682,9 @@ impl Gpu {
         };
         t.surface.configure(self.device.as_ref().unwrap(), &config);
         t.config = Some(config);
-        let scale = self.scale;
-        self.resources(format);
-        let res = self.res.as_ref().unwrap();
-        let (lw, lh) = ((w / scale).max(1), (h / scale).max(1));
+        t.res = self.resources(t.scene, format);
+        let res = &self.res[t.res];
+        let (lw, lh) = ((w / t.scale).max(1), (h / t.scale).max(1));
         let device = self.device.as_ref().unwrap();
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("low-res scene"),
@@ -698,7 +717,7 @@ impl Gpu {
 
     pub fn render(&mut self, t: &mut Target, u: Uniforms, betta: Option<&super::betta::Betta>) {
         let (Some(config), Some((low_view, blit_bind)), Some(res), Some(device), Some(queue)) =
-            (&t.config, &t.low, &self.res, &self.device, &self.queue)
+            (&t.config, &t.low, self.res.get(t.res), &self.device, &self.queue)
         else {
             return;
         };
@@ -729,7 +748,7 @@ impl Gpu {
         {
             // the aurora is slow and soft: its light is worked out every other frame, while stars
             // and water are drawn in each
-            if pass_i == 0 && self.scene_entry == "fs_aurora" && t.frame % 2 == 1 {
+            if pass_i == 0 && t.scene == "fs_aurora" && t.frame % 2 == 1 {
                 continue;
             }
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

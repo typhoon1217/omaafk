@@ -160,7 +160,7 @@ omaafk-gui --add-entry                      # and its place in the app launcher
 
 <img src="docs/media/gui.webp" alt="omaafk's settings window" width="700">
 
-`omaafk-gui` shows every scene as a picture. Click one to choose it, double-click to start it, or use `←` `→` and `Enter`; `Esc` closes the window. Below are the season, frame rate, detail, video file, widgets, and whether omaafk starts by itself when you are away. Changes go straight into `config.toml` and keep your comments. It wears the Omarchy theme and speaks English and Korean.
+`omaafk-gui` shows every scene as a picture. Click one to choose it, double-click to start it, or use `←` `→` and `Enter`; `Esc` closes the window. With more than one monitor, tabs above the pictures choose a scene for all of them or for a single one. Below are the season, frame rate, detail, video file, widgets, and whether omaafk starts by itself when you are away. Changes go straight into `config.toml` and keep your comments. It wears the Omarchy theme and speaks English and Korean.
 
 It is written in Rust with [gpui](https://gpui.rs), as a program of its own, so the screensaver stays small. It needs Rust 1.100 or newer.
 
@@ -195,7 +195,13 @@ status = true                    # herdr status
 gpu_fps = 30
 gpu_scale = 4
 pause_wallpaper = true           # pause Omarchy's animated wallpaper while shown
+
+[monitors]                       # keep this part at the end of the file
+HDMI-A-1 = "aquarium"            # a scene of its own, by connector
+"Dell U3423WE" = "aurora"        # or by a part of the monitor's description
 ```
+
+**A scene for each monitor.** With several monitors, `[monitors]` gives any of them a GPU scene of its own; the others show `gpu_scene`. `hyprctl monitors` lists connectors and descriptions. A description still fits when a dock hands out new connector names. `--scene` on the command line goes for all monitors. Videos and terminal scenes are the same everywhere.
 
 ## Light on resources
 
