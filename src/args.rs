@@ -16,6 +16,8 @@ const COMMANDS: &[&str] = &[
     "help",
     "-h",
     "--help",
+    "-V",
+    "--version",
 ];
 const VALUE_FLAGS: &[&str] = &["--scene", "--fps", "--scale", "--seconds", "--file", "--season"];
 

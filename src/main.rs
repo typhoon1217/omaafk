@@ -50,6 +50,7 @@ OPTIONS
   --fps N           frames per second (ascii 18, gpu 30)
   --scale N         gpu: render at 1/N resolution (default 4)
   --seconds N       exit after N seconds
+  -V, --version     print the version
 ";
 
 fn main() {
@@ -66,6 +67,10 @@ fn main() {
         Some("widgets") => widget::cli(&args),
         Some("help") | Some("-h") | Some("--help") => {
             print!("{HELP}");
+            Ok(())
+        }
+        Some("-V") | Some("--version") => {
+            println!("omaafk {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some(other) => {
