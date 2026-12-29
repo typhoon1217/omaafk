@@ -133,6 +133,20 @@ Layout, text, Progress, Ring, Sparkline, Canvas drawing, components, `cmd`/`http
 
 ## Install
 
+As a pacman package (x86_64, prebuilt, settings window included):
+
+```sh
+git clone https://github.com/typhoon1217/omaafk && cd omaafk/packaging/aur
+makepkg -si
+omaafk install                      # take over Omarchy's screensaver
+omaafk fetch                        # optional: download the Blender fireplace video
+omarchy-launch-screensaver force    # try it now
+```
+
+To update, run `git pull` and `makepkg -si` again. To remove it, run `omaafk uninstall` first, then `sudo pacman -R omaafk-bin`. If you installed with cargo before, delete `~/.local/bin/omaafk` and `~/.local/bin/omaafk-gui` and run `omaafk install` again, or the old copies keep running.
+
+### From source
+
 Needs Rust (1.88+) and Omarchy, i.e. Hyprland with the Lua config. `foot` is needed for ascii scenes and `mpv` for video, and both ship with Omarchy.
 
 ```sh
