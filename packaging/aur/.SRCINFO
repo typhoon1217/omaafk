@@ -1,0 +1,26 @@
+pkgbase = omaafk-bin
+	pkgdesc = Ambient AFK scenes for Omarchy, with herdr agent status (unofficial community tool)
+	pkgver = 0.2.0
+	pkgrel = 1
+	url = https://github.com/typhoon1217/omaafk
+	install = omaafk-bin.install
+	arch = x86_64
+	license = MIT
+	depends = curl
+	depends = fontconfig
+	depends = gcc-libs
+	depends = glibc
+	depends = hyprland
+	depends = libxkbcommon
+	depends = vulkan-icd-loader
+	depends = wayland
+	optdepends = foot: ascii scenes
+	optdepends = mpv: video scenes
+	provides = omaafk=0.2.0
+	conflicts = omaafk
+	options = !strip
+	options = !debug
+	source = https://github.com/typhoon1217/omaafk/releases/download/v0.2.0/omaafk-0.2.0-x86_64-linux.tar.gz
+	sha256sums = 050c2e67143c2936e2e1d238e5d09f693de6c47da64640287c54fea92b4fb6e9
+
+pkgname = omaafk-bin

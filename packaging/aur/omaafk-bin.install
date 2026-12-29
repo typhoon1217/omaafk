@@ -1,0 +1,11 @@
+post_install() {
+  echo ":: Run 'omaafk install' as your user to replace Omarchy's screensaver."
+  echo "   'omaafk-gui' opens the settings window."
+}
+
+pre_remove() {
+  echo ":: If you ran 'omaafk install', your user's launcher still points to omaafk."
+  echo "   To bring Omarchy's screensaver back, delete or restore"
+  echo "   ~/.local/bin/omarchy-launch-screensaver and drop the hypr.omaafk line"
+  echo "   from ~/.config/hypr/hyprland.lua ('omaafk uninstall' does both before removal)."
+}

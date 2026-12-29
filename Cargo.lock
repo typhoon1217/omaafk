@@ -3705,7 +3705,7 @@ dependencies = [
 
 [[package]]
 name = "omaafk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -3730,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "omaafk-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gpui",
  "gpui_platform",

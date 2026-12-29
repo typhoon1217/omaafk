@@ -1,0 +1,26 @@
+# Maintainer: typhoon1217 <https://github.com/typhoon1217>
+pkgname=omaafk-bin
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Ambient AFK scenes for Omarchy, with herdr agent status (unofficial community tool)"
+arch=('x86_64')
+url="https://github.com/typhoon1217/omaafk"
+license=('MIT')
+depends=('curl' 'fontconfig' 'gcc-libs' 'glibc' 'hyprland' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+optdepends=('foot: ascii scenes'
+            'mpv: video scenes')
+provides=("omaafk=$pkgver")
+conflicts=('omaafk')
+install=omaafk-bin.install
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/omaafk-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('050c2e67143c2936e2e1d238e5d09f693de6c47da64640287c54fea92b4fb6e9')
+
+package() {
+  cd "omaafk-$pkgver-x86_64-linux"
+  install -Dm755 omaafk omaafk-gui -t "$pkgdir/usr/bin/"
+  install -Dm644 omaafk-gui.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 omaafk.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

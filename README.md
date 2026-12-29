@@ -133,7 +133,7 @@ Layout, text, Progress, Ring, Sparkline, Canvas drawing, components, `cmd`/`http
 
 ## Install
 
-Needs Rust (1.85+) and Omarchy, i.e. Hyprland with the Lua config. `foot` is needed for ascii scenes and `mpv` for video, and both ship with Omarchy.
+Needs Rust (1.88+) and Omarchy, i.e. Hyprland with the Lua config. `foot` is needed for ascii scenes and `mpv` for video, and both ship with Omarchy.
 
 ```sh
 git clone https://github.com/typhoon1217/omaafk && cd omaafk

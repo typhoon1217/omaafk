@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=omaafk
+GenericName=Screensaver
+GenericName[ko]=화면 보호기
+Comment=Choose and start the screensaver
+Comment[ko]=화면 보호기를 고르고 켭니다
+Exec=omaafk-gui
+Icon=omaafk
+StartupWMClass=omaafk-gui
+Categories=Settings;DesktopSettings;
+Keywords=screensaver;afk;aurora;aquarium;화면보호기;
